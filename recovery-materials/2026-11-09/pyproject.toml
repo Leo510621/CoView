@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coview-training"
+version = "0.3.0"
+description = "CoView GRPO training with a local 7B policy and a frozen visual evidence selector."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24,<3", "Pillow>=10", "tokenizers>=0.22,<0.23"]
+
+[project.optional-dependencies]
+gpu = [
+  "numpy==2.2.6",
+  "torch==2.8.0",
+  "transformers==4.56.1",
+  "peft==0.18.1",
+  "accelerate==1.12.0",
+  "safetensors==0.7.0",
+  "xgrammar==0.1.25",
+]
+test = ["pytest>=8,<10"]
+rollout = ["numpy==2.2.6", "vllm==0.11.0"]
+benchmark = ["pyarrow>=14,<24", "huggingface-hub>=0.36,<1"]
+
+[project.scripts]
+coview-verl-config = "coview_verl.config:main"
+coview-verl-launch = "coview_verl.launch:main"
+coview-verl-train = "coview_verl.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "--import-mode=importlib"
