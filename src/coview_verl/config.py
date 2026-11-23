@@ -276,6 +276,11 @@ def build_options(method_config, bundle_dir, output_root, *, max_steps=None,
                 "size": {"shortest_edge": 3136, "longest_edge": vllm["image_max_pixels"]}},
             "limit_mm_per_prompt": {"image": vllm["max_images_per_prompt"], "video": 0},
             "skip_mm_profiling": vllm["skip_mm_profiling"],
+            # vLLM 0.11.0's processor cache can evict, while merging one prompt, an
+            # item it reported cached for that prompt (multimodal/processing.py
+            # _merge_mm_kwargs) -> AssertionError "Expected a cached item for mm_hash".
+            # 0 disables both mirrored caches; prefix caching still content-hashes.
+            "mm_processor_cache_gb": 0,
         },
         "actor_rollout_ref.rollout.val_kwargs.n": 1,
         "actor_rollout_ref.rollout.val_kwargs.do_sample": False,

@@ -135,6 +135,7 @@ class ConfigurationTest(unittest.TestCase):
             "coview_vision_attention_profile": "qwen2_5_vl_upstream_flash_attn_v011"})
         self.assertEqual(engine["limit_mm_per_prompt"], {"image": 2, "video": 0})
         self.assertFalse(engine["mm_processor_kwargs"]["use_fast"])
+        self.assertEqual(engine["mm_processor_cache_gb"], 0)
         self.assertEqual(cfg["actor_rollout_ref.actor.checkpoint.save_contents"], ["model", "optimizer", "extra"])
         self.assertEqual(cfg["trainer.save_freq"], 1)
         self.assertEqual(cfg["trainer.max_actor_ckpt_to_keep"], 2)

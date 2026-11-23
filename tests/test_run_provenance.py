@@ -70,6 +70,19 @@ class LaunchSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "training_protocol"):
             self.launch(changed)
 
+    def test_resume_may_change_the_declared_runtime_knob_only(self):
+        self.config["actor_rollout_ref"]["rollout"]["engine_kwargs"] = {"vllm": {"generation_config": "vllm"}}
+        self.launch(self.config)
+        resumed = deepcopy(self.config)
+        resumed["actor_rollout_ref"]["rollout"]["engine_kwargs"]["vllm"]["mm_processor_cache_gb"] = 0
+        manifest = self.launch(resumed)
+        self.assertEqual(manifest["runtime"],
+                         {"actor_rollout_ref.rollout.engine_kwargs.vllm.mm_processor_cache_gb": 0})
+        changed = deepcopy(resumed)
+        changed["actor_rollout_ref"]["rollout"]["enable_prefix_caching"] = False
+        with self.assertRaisesRegex(ValueError, "training_protocol"):
+            self.launch(changed)
+
     def test_changed_schedule_is_refused(self):
         self.launch(self.config)
         other = ["q2", "q1", "q1", "q2"]

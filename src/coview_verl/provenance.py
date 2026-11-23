@@ -4,8 +4,9 @@ Every launch into a run root (fresh start or resume) writes
 provenance/launch-<time>-pid<pid>/ with the resolved verl config, the method
 config, the source diff and manifest.json, and appends that manifest to
 provenance.jsonl. A later launch into the same root must declare the same
-schedule, inputs and training protocol; only the stage bounds and checkpoint
-location may differ, so a resume can never silently continue another run.
+schedule, inputs and training protocol; only the stage bounds, checkpoint
+location and declared output-invariant runtime knobs may differ, so a resume can
+never silently continue another run.
 """
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
@@ -23,6 +24,12 @@ _STAGE_FIELDS = (("trainer", "total_training_steps"), ("trainer", "resume_mode")
                  ("trainer", "resume_from_path"),
                  ("actor_rollout_ref", "actor", "optim", "total_training_steps"),
                  ("actor_rollout_ref", "coview", "driver_pid"))
+# Engine memoisation knobs a resumed stage may change: a cache hit returns the tensors a
+# miss recomputes, so no model input or output depends on them. Each launch records
+# their values under "runtime". vLLM 0.11.0's processor cache had to be disabled mid-run
+# (expV-l32-full270, step 11): merging one prompt can evict an item that prompt was told
+# is cached -> AssertionError "Expected a cached item for mm_hash".
+_RUNTIME_FIELDS = (("actor_rollout_ref", "rollout", "engine_kwargs", "vllm", "mm_processor_cache_gb"),)
 
 
 def sha256_bytes(data):
@@ -63,14 +70,28 @@ def schedule_identity(schedule_path, method, batch_size):
 
 
 def training_protocol(config):
-    """The resolved config with only the declared stage fields removed."""
+    """The resolved config with only the declared stage and runtime fields removed."""
     value = deepcopy(config)
-    for path in _STAGE_FIELDS:
+    for path in _STAGE_FIELDS + _RUNTIME_FIELDS:
         node = value
         for key in path[:-1]:
             node = node.get(key, {})
         node.pop(path[-1], None)
     return value
+
+
+def runtime_fields(config):
+    """The declared runtime knobs this launch sets, by dotted path (absent ones omitted)."""
+    found = {}
+    for path in _RUNTIME_FIELDS:
+        node = config
+        for key in path:
+            if not isinstance(node, dict) or key not in node:
+                break
+            node = node[key]
+        else:
+            found[".".join(path)] = node
+    return found
 
 
 def _git(source, *args):
@@ -141,6 +162,7 @@ def write_launch_snapshot(config, config_path, *, now=None, source=None):
         "stage": {"total_training_steps": config["trainer"]["total_training_steps"],
                   "resume_mode": config["trainer"]["resume_mode"],
                   "resume_from_path": config["trainer"].get("resume_from_path")},
+        "runtime": runtime_fields(config),
         "seeds": seeds(config, method, schedule),
         "schedule": schedule,
         "inputs_sha256": inputs,
