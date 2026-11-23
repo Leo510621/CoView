@@ -1,5 +1,7 @@
 # CoView
 
+CoView multi-UAV collaborative visual learning: recovered source, training, evaluation and dataset tooling.
+
 Reinforcement-learning training code for a Qwen2.5-VL-7B + LoRA policy that
 collaborates with UAV teammates: the policy decides whether its local view is
 sufficient, selects a collaborator, and files a targeted evidence request.
