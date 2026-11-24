@@ -1,6 +1,7 @@
 include README.md RECOVERY.md DEPENDENCIES-AND-PROVENANCE.md CONTRIBUTING.md SECURITY.md
 recursive-include tests *.py *.json *.md
 recursive-include docs *.md
+include docs/assets/coview-cover.webp
 recursive-include third_party *.txt LICENSE
 recursive-include patches *.py *.yaml
 include requirements-gpu.txt Makefile .editorconfig

@@ -1,8 +1,10 @@
-# CoView
+![CoView — Learning to request visual evidence. An illustration pairs an oblique aerial view of a street crossing with an overhead detail from a second viewpoint.](docs/assets/coview-cover.webp)
 
-CoView is a research implementation of multi-UAV visual collaboration: a policy requests visual evidence from another view, answers a question, and receives task, collaboration, communication, and format feedback. The recovered training integration uses verl and vLLM.
+# Multi-UAV visual question answering
 
-The current source was read from the restored server on 24 November 2026. This branch adds packaging, portable test selection, and engineering documentation. The original training environment fails with an `invalid ELF header`; independent CPU installation and regression checks passed on macOS and Linux. GPU training and checkpoint resumption have not been revalidated.
+CoView trains a visual policy to select evidence from its own image and decide when to request another UAV’s view. When the policy asks for help, it names a collaborator, describes what it needs and sets an area budget. A separate selector returns a crop within that budget. The policy answers using the selected evidence.
+
+Training uses verl and vLLM. Feedback covers answer correctness, the contribution of the requested evidence, communication cost and output format.
 
 ## Start here
 
@@ -37,6 +39,8 @@ These commands install development dependencies from package registries. For a p
 Read the [architecture guide](docs/architecture.md) for module boundaries and the [runtime reconstruction guide](docs/runtime-reconstruction.md) before running a dataset or training command. Operational reports belong in the private repository; see [Security](SECURITY.md) for sensitive reports and material that must stay out of Git.
 
 ## Recovery history
+
+The source was recovered from the restored server on 24 November 2026. Independent CPU installation and regression checks passed on macOS and Linux. The original training environment fails with an `invalid ELF header`; GPU training and checkpoint resumption still require verification. See the [verification record](docs/verification-2026-11-24.md) for the exact checks and results.
 
 The `recovery/2026-11-09` and `recovery/2026-11-13` branches preserve the earlier recovery copies, including R6. `recovery/2026-11-24` preserves the newly readable server source before engineering changes. These snapshot commits record recovered contents; they do not reconstruct the original server's Git chronology.
 
