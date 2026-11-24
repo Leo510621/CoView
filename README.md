@@ -1,8 +1,8 @@
 ![CoView — a camera drone above Innsbruck with the snow-covered Alps in the background.](docs/assets/coview-cover.webp)
 
-# CoView · Multi-UAV visual question answering
+# Learning to Collaborate from Multi-view Degraded Observations
 
-CoView trains a vision–language model to select evidence from its own view and ask another UAV for a crop when needed. It answers from the selected images under a communication budget. During training, CoView scores collaboration by measuring how replacing the evidence changes the probability of the model’s answer.
+CoView trains a model to answer visual questions using local evidence and to request a crop from another UAV when needed.
 
 [Method](docs/architecture.md) · [GPU training and evaluation](docs/runtime.md) · [Configuration](configs/phase2_v011_full1200_collab2.json)
 
