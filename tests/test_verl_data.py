@@ -94,6 +94,20 @@ class CoViewDataTests(unittest.TestCase):
         self.assertEqual(self.prepare(), result)
         self.assertEqual(json.loads(Path(result["train_schedule"]).read_text()), self.schedule)
 
+    def test_composer_uses_audited_split_counts_and_visits(self):
+        from coview_verl.config import build_options
+
+        result = self.prepare()
+        options = build_options(
+            Path(__file__).parent / "fixtures/method.json",
+            self.root / "prepared",
+            self.root / "run",
+        )
+        self.assertEqual(options["data.coview_expected_counts"], result["counts"])
+        self.assertEqual(
+            options["data.coview_expected_train_visits"], result["scheduled_train_visits"]
+        )
+
     def test_cross_split_source_groups_are_rejected_before_publication(self):
         altered = copy.deepcopy(self.rows["val"])
         altered[0]["source_group"] = self.rows["train"][0]["source_group"]

@@ -8,7 +8,14 @@ import pytest
 from pathlib import Path
 import unittest
 
-from coview_verl.schedule import build_schedule, question_level, schedule_report
+from coview_verl.data import read_canonical_manifest
+from coview_verl.schedule import (
+    EXPECTED_LEVEL_COUNTS,
+    build_schedule,
+    main,
+    question_level,
+    schedule_report,
+)
 
 
 PASSES = {0: 2, 1: 3, 2: 2, 3: 4}
@@ -27,6 +34,69 @@ def fixture_rows():
                 }
             )
     return rows
+
+
+def manifest_row(split, level, index):
+    identity = f"{split}-{level}-{index}"
+    return {
+        "episode_id": identity,
+        "question": "Which roof is blue?",
+        "local_image": "images/local view.png",
+        "collaborators": [
+            {"id": f"UAV{v + 2}", "description": "Side view", "image": f"images/side-{v}.png"}
+            for v in range(max(1, level))
+        ],
+        "options": {"A": "Library", "B": "School"},
+        "answer": "B",
+        "source_group": identity,
+        "split": split,
+        "annotations": {"needs_collaboration": bool(level), "note": "蓝色"},
+    }
+
+
+def test_schedule_cli_publishes_relocatable_jsonl(tmp_path):
+    train_rows = [
+        manifest_row("train", level, i)
+        for level, count in EXPECTED_LEVEL_COUNTS.items()
+        for i in range(count)
+    ]
+    train, val = tmp_path / "episodes.json", tmp_path / "validation.jsonl"
+    train.write_text(json.dumps(train_rows, indent=2), encoding="utf-8")
+    val.write_text(json.dumps(manifest_row("val", 1, 0)) + "\n", encoding="utf-8")
+    output = tmp_path / "published"
+    main(["--train", str(train), "--val", str(val), "--output", str(output)])
+
+    for original, published in [(train, output / "train.jsonl"), (val, output / "val.jsonl")]:
+        assert read_canonical_manifest(published) == read_canonical_manifest(original)
+    assert json.loads((output / "train-schedule.json").read_text()) == build_schedule(train_rows)
+
+
+@pytest.mark.parametrize(("train_split", "val_split"), [("test", "val"), ("train", "train")])
+def test_schedule_cli_refuses_a_misassigned_split_before_publication(
+    tmp_path, train_split, val_split
+):
+    train, val = tmp_path / "train.json", tmp_path / "val.json"
+    train.write_text(json.dumps([manifest_row(train_split, 0, 0)]))
+    val.write_text(json.dumps([manifest_row(val_split, 1, 0)]))
+    output = tmp_path / "published"
+    with pytest.raises(ValueError, match="record split conflicts"):
+        main(["--train", str(train), "--val", str(val), "--output", str(output)])
+    assert not output.exists()
+
+
+def test_publication_requires_explicit_train_split_but_legacy_reads_still_work(tmp_path):
+    train = tmp_path / "train.json"
+    row = manifest_row("train", 0, 0)
+    del row["split"]
+    train.write_text(json.dumps([row]))
+    assert read_canonical_manifest(train)[0]["split"] == "train"
+
+    val = tmp_path / "val.json"
+    val.write_text(json.dumps([manifest_row("val", 1, 0)]))
+    output = tmp_path / "published"
+    with pytest.raises(ValueError, match="record split conflicts"):
+        main(["--train", str(train), "--val", str(val), "--output", str(output)])
+    assert not output.exists()
 
 
 class VisitScheduleTests(unittest.TestCase):
@@ -85,8 +155,6 @@ class VisitScheduleTests(unittest.TestCase):
 
     @pytest.mark.integration(bundle=True)
     def test_published_full_bundle_matches_the_declared_protocol(self):
-        from coview_verl.data import read_canonical_manifest
-
         bundle = Path(os.environ["COVIEW_DATA_BUNDLE"]).expanduser().resolve()
         rows = read_canonical_manifest(bundle / "train.jsonl")
         schedule = json.loads((bundle / "train-schedule.json").read_text())

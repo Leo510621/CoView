@@ -156,6 +156,30 @@ class ConfigurationTest(unittest.TestCase):
         self.assertEqual(cfg["actor_rollout_ref.actor.loss_agg_mode"], "seq-mean-token-mean")
         self.assertFalse(cfg["actor_rollout_ref.actor.use_kl_loss"])
 
+    def test_optimizer_minibatch_covers_the_configured_question_batch(self):
+        self.method["training"].update(group_size=8, questions_per_update=16)
+        cfg = self.options()
+        self.assertEqual(cfg["actor_rollout_ref.actor.ppo_mini_batch_size"], 16)
+        self.assertEqual(cfg["data.train_batch_size"] * cfg["actor_rollout_ref.rollout.n"], 128)
+        self.assertEqual(cfg["actor_rollout_ref.actor.ppo_epochs"], 1)
+
+    def test_present_invalid_bundle_receipt_cannot_use_historical_defaults(self):
+        self.bundle.mkdir()
+        path = self.bundle / "data-manifest.json"
+        counts = {"train": 2, "val": 1, "test": 1}
+        receipt = {"schema": "coview-verl-data-v1", "counts": counts, "scheduled_train_visits": 4}
+        for data in (
+            {},
+            {**receipt, "schema": "unknown"},
+            {**receipt, "counts": {"train": 2, "val": 1}},
+            {**receipt, "counts": {**counts, "test": True}},
+            {**receipt, "scheduled_train_visits": 1},
+            {**receipt, "scheduled_train_visits": "4"},
+        ):
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, "data-manifest"):
+                path.write_text(json.dumps(data))
+                self.options()
+
     def test_fresh_lora_sampler_sleep_and_full_checkpoint(self):
         cfg = self.options(max_steps=2)
         self.assertEqual(cfg["actor_rollout_ref.model.path"], self.method["model"])

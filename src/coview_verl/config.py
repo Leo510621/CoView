@@ -12,7 +12,9 @@ from copy import deepcopy
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import time
 
 from .advantages import DEFAULT_COLLABORATION_RANGE_FLOOR, collaboration_range_floor
@@ -35,6 +37,27 @@ def _positive_integer(value, name):
     if type(value) is not int or value <= 0:
         raise ValueError(f"{name} must be a positive integer")
     return value
+
+
+def _bundle_dimensions(bundle):
+    path = bundle / "data-manifest.json"
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"train": 1200, "val": 150, "test": 150}, 1948
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{path}: invalid dataset receipt") from error
+    if not isinstance(receipt, dict) or receipt.get("schema") != "coview-verl-data-v1":
+        raise ValueError(f"{path}: expected a coview-verl-data-v1 dataset receipt")
+    counts = receipt.get("counts")
+    if not isinstance(counts, dict) or set(counts) != {"train", "val", "test"}:
+        raise ValueError(f"{path}: expected train, val and test counts")
+    for split, count in counts.items():
+        _positive_integer(count, f"{path}: {split} count")
+    visits = _positive_integer(receipt.get("scheduled_train_visits"), f"{path}: training visits")
+    if visits < counts["train"]:
+        raise ValueError(f"{path}: fewer visits than unique training questions")
+    return counts, visits
 
 
 def _check_selector_backend(method):
@@ -169,9 +192,7 @@ def build_method_config(method_config, bundle_dir, output_root, *, max_steps=Non
     method["resume"] = None
     method["cuda_visible_devices"] = "0"
     method["vllm"]["cuda_visible_devices"] = "0"
-    # The selector receipt directory follows the worker's output root.
-    # Keep the full method/schedule declaration immutable. Each bounded stage
-    # uses its own official trainer.total_training_steps cap (1, 2, then 974).
+    # Each stage sets its own trainer cap while retaining the full method schedule.
     method["training"]["checkpoint_every"] = 1
     method["training"]["collaboration_range_floor"] = collaboration_range_floor(
         method["training"].get("collaboration_range_floor", DEFAULT_COLLABORATION_RANGE_FLOOR)
@@ -228,6 +249,7 @@ def build_options(
         Path(output_root).expanduser().resolve(),
     )
     rl, vllm, training = method["rl"], method["vllm"], method["training"]
+    expected_counts, expected_visits = _bundle_dimensions(bundle)
     max_context = _positive_integer(rl["max_context"], "max_context")
     response_tokens = _positive_integer(rl["planner_tokens"], "planner_tokens") + _positive_integer(
         rl["answer_tokens"], "answer_tokens"
@@ -253,8 +275,8 @@ def build_options(
         "data.custom_cls.path": "pkg://coview_verl.data",
         "data.custom_cls.name": "CoViewDataset",
         "data.coview_train_schedule": str(bundle / "train-schedule.json"),
-        "data.coview_expected_train_visits": 1948,
-        "data.coview_expected_counts": {"train": 1200, "val": 150, "test": 150},
+        "data.coview_expected_train_visits": expected_visits,
+        "data.coview_expected_counts": expected_counts,
         "actor_rollout_ref.model.path": method["model"],
         "actor_rollout_ref.model.lora_adapter_path": None,
         "actor_rollout_ref.model.lora_rank": method["lora_rank"],
@@ -270,9 +292,9 @@ def build_options(
         "actor_rollout_ref.model.use_fused_kernels": False,
         "actor_rollout_ref.actor.strategy": "fsdp",
         "actor_rollout_ref.actor.freeze_vision_tower": True,
-        # Upstream multiplies this question count by rollout.n, making one
-        # eight-trajectory PPO minibatch and exactly one optimizer step.
-        "actor_rollout_ref.actor.ppo_mini_batch_size": 2,
+        # verl multiplies this question count by rollout.n. Use the full rollout
+        # batch for the single optimizer update required by the fused replay.
+        "actor_rollout_ref.actor.ppo_mini_batch_size": training["questions_per_update"],
         "actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu": 1,
         "actor_rollout_ref.actor.ppo_micro_batch_size": None,
         "actor_rollout_ref.actor.ppo_epochs": 1,
@@ -503,6 +525,8 @@ def main(argv=None):
         raise FileExistsError(
             "keep existing run configs immutable; use them for resume or choose a fresh output root"
         )
+    # Compose both files from the same snapshot, even if the input path changes.
+    args.method_config = _read_method(args.method_config)
     config = build_config(**vars(args))
     method = build_method_config(
         args.method_config, args.bundle_dir, args.output_root, max_steps=args.max_steps
@@ -510,8 +534,22 @@ def main(argv=None):
     from omegaconf import OmegaConf
 
     output.mkdir(parents=True, exist_ok=True)
-    method_path.write_text(json.dumps(method, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
-    OmegaConf.save(config, yaml_path, resolve=True)
+    with TemporaryDirectory(dir=output, prefix=".compose-") as temporary:
+        staged_method = Path(temporary) / method_path.name
+        staged_yaml = Path(temporary) / yaml_path.name
+        staged_method.write_text(
+            json.dumps(method, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        OmegaConf.save(config, staged_yaml, resolve=True)
+        # Publish the launchable YAML last. link() atomically refuses existing
+        # names, including a config published since the initial existence check.
+        os.link(staged_method, method_path)
+        try:
+            os.link(staged_yaml, yaml_path)
+        except OSError:
+            method_path.unlink()
+            raise
     print(
         json.dumps(
             {

@@ -22,7 +22,7 @@ EXPECTED_COUNTS = {"train": 1200, "val": 150, "test": 150}
 EXPECTED_TRAIN_VISITS = 1948
 
 
-def read_canonical_manifest(path):
+def read_canonical_manifest(path, *, expected_split=None):
     """Read and validate every row, retaining the source's actual labels."""
     path = Path(path).expanduser().resolve(strict=True)
     if path.suffix == ".jsonl":
@@ -41,6 +41,8 @@ def read_canonical_manifest(path):
     for original in raw:
         # Reject accidental changes of schema before doing path resolution.
         episode = Episode.from_dict(original)
+        if expected_split is not None and original.get("split") != expected_split:
+            raise ValueError("record split conflicts with its assigned manifest: " + expected_split)
         if episode.episode_id in seen:
             raise ValueError("duplicate episode ID: " + episode.episode_id)
         seen.add(episode.episode_id)
@@ -96,6 +98,14 @@ def _write_once(path, text):
         os.fsync(stream.fileno())
 
 
+def write_manifest_snapshot(path, rows):
+    """Write canonical rows as JSONL, preserving order and resolved image paths."""
+    _write_once(
+        path,
+        "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in rows),
+    )
+
+
 def prepare_dataset_bundle(
     manifests,
     schedule,
@@ -115,10 +125,10 @@ def prepare_dataset_bundle(
     expected = dict(EXPECTED_COUNTS if expected_counts is None else expected_counts)
     if set(manifests) != set(EXPECTED_COUNTS):
         raise ValueError("train, val and test manifests must all be supplied")
-    by_split = {split: read_canonical_manifest(manifests[split]) for split in EXPECTED_COUNTS}
-    for split, rows in by_split.items():
-        if any(row["split"] != split for row in rows):
-            raise ValueError("record split conflicts with its assigned manifest: " + split)
+    by_split = {
+        split: read_canonical_manifest(manifests[split], expected_split=split)
+        for split in EXPECTED_COUNTS
+    }
     audit = audit_rows(
         [row for rows in by_split.values() for row in rows], expected_counts=expected
     )
@@ -128,10 +138,7 @@ def prepare_dataset_bundle(
     output = Path(output_dir).expanduser().resolve()
     paths = {split: str(output / (split + ".jsonl")) for split in EXPECTED_COUNTS}
     for split, rows in by_split.items():
-        _write_once(
-            paths[split],
-            "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in rows),
-        )
+        write_manifest_snapshot(paths[split], rows)
     schedule_path = output / "train-schedule.json"
     _write_once(schedule_path, json.dumps(visits, ensure_ascii=False, indent=2) + "\n")
     result = {
