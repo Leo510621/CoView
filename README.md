@@ -1,4 +1,4 @@
-![CoView — Learning to request visual evidence. An illustration pairs an oblique aerial view of a street crossing with an overhead detail from a second viewpoint.](docs/assets/coview-cover.webp)
+![CoView. Two drone views of Innsbruck show city blocks beneath the Alps. Gold brackets mark the same building in both frames.](docs/assets/coview-cover.webp)
 
 # Multi-UAV visual question answering
 
@@ -49,3 +49,5 @@ Datasets and original images, model weights, API credentials, and training check
 No new license is assigned to first-party CoView code by this recovery. The upstream [verl license](third_party/verl-v0.6.1/LICENSE) and [notice](third_party/verl-v0.6.1/Notice.txt) remain applicable to their respective material. Repository access does not replace a licensing decision by the rights holders.
 
 The engineering practices are informed by the guidance linked in [Contributing](CONTRIBUTING.md#guidance). This repository does not claim certification, endorsement, or audited compliance from Oxford, Cambridge, or Google.
+
+Cover photography by TheTokl. The cover uses two cropped frames (00:14 and 00:08) from the same drone flight, with a title and framing marks added. The adapted cover is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). [Original footage](https://commons.wikimedia.org/wiki/File:Innsbruck_panoramic_by_TheTokl.webm)
