@@ -1,53 +1,52 @@
-![CoView — Multi-UAV visual question answering. A camera drone above the rooftops of Innsbruck with the snow-covered Alps behind it.](docs/assets/coview-cover.webp)
+![CoView — a camera drone above Innsbruck with the snow-covered Alps in the background.](docs/assets/coview-cover.webp)
 
-# Multi-UAV visual question answering
+# CoView · Multi-UAV visual question answering
 
-CoView trains a model to answer questions from one UAV’s view and request visual evidence from another when needed.
+When should one UAV ask another for a second view? CoView trains a vision–language model to answer multiple-choice questions under a communication budget. The model selects tiles from its own image and can request a region from another UAV. It then answers from the selected pixels. During training, CoView measures how the answer probability changes when those pixels are replaced.
 
-## Start here
+## Try the scoring rule
 
-For Python 3.10 or newer, from the repository root, create a fresh environment. Choose another unused path if the example directory already exists:
+From the repository root, create a Python 3.11 environment and install CoView.
 
 ```sh
-python3 -m venv ../coview-cpu-env
-source ../coview-cpu-env/bin/activate
-python -m pip install -e '.[dev]'
-python -m pip check
-pytest -q
-ruff check src tests
-ruff format --check src tests
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
 ```
 
-These commands install development dependencies from package registries. For a prepared wheelhouse and configuration composition without network access, follow [runtime reconstruction](docs/runtime-reconstruction.md). Integration tests require explicitly supplied framework, model, or dataset artifacts; inspect skip reasons with `pytest -q -rs`. See [Contributing](CONTRIBUTING.md) for test scope. CPU checks do not establish experiment reproduction.
+This CPU example scores the same answer under four evidence conditions using illustrative probabilities.
 
-## Repository map
+```python
+from collab_vlm.research_plan.protocol import collaboration_contrast
 
-| Location | Purpose |
+controls = {"replace_local": 0.45, "replace_cross_case": 0.55, "replace_same_case": 0.60}
+score = collaboration_contrast(0.80, controls, metric="signed_linear_max")
+print(f"{score['value']:.2f}")  # 0.20
+```
+
+The answer has probability 0.80 with the selected evidence and 0.60 under the strongest replacement. Their difference supplies the collaboration signal for eligible trajectories. [Architecture guide](docs/architecture.md)
+
+## Run the tests or train a model
+
+```sh
+python -m pip install -e '.[dev]'
+python -m pytest -q
+```
+
+The default suite exercises episode validation, evidence selection, rewards, replay and checkpoint handling on CPU. Framework and model integration tests take explicit local inputs. [Test prerequisites](tests/README.md)
+
+The training pipeline uses a Qwen2.5-VL policy, a separately served vLLM evidence selector and a patched verl v0.6.1 checkout. Training also requires external model weights, episode manifests and source images. End-to-end GPU training and checkpoint resumption remain unverified for this checkout. [Runtime guide](docs/runtime.md) · [Method configuration](configs/phase2_v011_full1200_collab2.json)
+
+## Code layout
+
+| Package | Responsibility |
 | --- | --- |
-| `src/collab_vlm/` | Episode and collaboration protocols, evidence geometry, inference and scoring helpers |
-| `src/api_pipeline/` | Core inference and rollout engine for both local and hosted selectors. The historical import name is retained for existing runs. |
-| `src/coview_verl/` | verl integration, rewards and advantages, actor replay, checkpoints, and campaign orchestration |
-| `tests/` | Regression tests and optional integration checks |
-| `patches/verl-v0.6.1/verl/` | Four recovered upstream overlays and a version marker; apply to a complete external verl checkout |
-| `configs/` | Historical method configuration recovered from the server |
-| `expV-l32-full270/`, `expV-l32-gate/` | Historical experiment configurations with original machine paths |
-| `recovery-materials/` | Historical packaging/builders, superseded source, and separately archived server method profiles |
-| `third_party/verl-v0.6.1/` | Preserved upstream license and notice |
+| [collab_vlm](src/collab_vlm/) | Episodes, visual evidence geometry, planner contracts and reward definitions |
+| [api_pipeline](src/api_pipeline/) | Constrained generation, selector requests, evidence retrieval and answer scoring |
+| [coview_verl](src/coview_verl/) | Dataset loading, policy updates, checkpoints and paired evaluation |
 
-Read the [architecture guide](docs/architecture.md) for module boundaries and the [runtime reconstruction guide](docs/runtime-reconstruction.md) before running a dataset or training command. Operational reports belong in the private repository; see [Security](SECURITY.md) for sensitive reports and material that must stay out of Git.
+## Licensing and cover credit
 
-## Recovery history
+The authors have not specified a license for the first-party CoView code. The verl-derived files retain their upstream terms. [Apache 2.0 license](third_party/verl-v0.6.1/LICENSE) · [Upstream notice](third_party/verl-v0.6.1/Notice.txt)
 
-The source was recovered from the restored server on 24 November 2026. Independent CPU installation and regression checks passed on macOS and Linux. The original training environment fails with an `invalid ELF header`; GPU training and checkpoint resumption still require verification. See the [verification record](docs/verification-2026-11-24.md) for the exact checks and results.
-
-The `recovery/2026-11-09` and `recovery/2026-11-13` branches preserve the earlier recovery copies, including R6. `recovery/2026-11-24` preserves the newly readable server source before engineering changes. These snapshot commits record recovered contents; they do not reconstruct the original server's Git chronology.
-
-Datasets and original images, model weights, API credentials, and training checkpoints are excluded. A separately retained `global_step_115` checkpoint was located during recovery; its resumption has not been tested. [RECOVERY.md](RECOVERY.md) records the sources, and [DEPENDENCIES-AND-PROVENANCE.md](DEPENDENCIES-AND-PROVENANCE.md) explains the upstream dependency and archival supplements.
-
-## Licensing and engineering guidance
-
-No new license is assigned to first-party CoView code by this recovery. The upstream [verl license](third_party/verl-v0.6.1/LICENSE) and [notice](third_party/verl-v0.6.1/Notice.txt) remain applicable to their respective material. Repository access does not replace a licensing decision by the rights holders.
-
-The engineering practices are informed by the guidance linked in [Contributing](CONTRIBUTING.md#guidance). This repository does not claim certification, endorsement, or audited compliance from Oxford, Cambridge, or Google.
-
-The cover pairs a cropped, color-graded frame (00:14) from TheTokl’s Innsbruck flight with an AI-generated foreground drone and project lettering. [Original footage](https://commons.wikimedia.org/wiki/File:Innsbruck_panoramic_by_TheTokl.webm) · [Cover license (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/)
+The cover uses the 00:14 frame from *Innsbruck panoramic* by TheTokl, cropped and color-graded, with an AI-generated foreground drone and project lettering. The cover is licensed under CC BY-SA 4.0. [Original footage](https://commons.wikimedia.org/wiki/File:Innsbruck_panoramic_by_TheTokl.webm) · [Cover license](https://creativecommons.org/licenses/by-sa/4.0/)

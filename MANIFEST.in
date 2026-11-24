@@ -1,4 +1,4 @@
-include README.md RECOVERY.md DEPENDENCIES-AND-PROVENANCE.md CONTRIBUTING.md SECURITY.md
+include README.md
 recursive-include tests *.py *.json *.md
 recursive-include tools *.py
 recursive-include docs *.md

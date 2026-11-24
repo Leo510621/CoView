@@ -1,9 +1,9 @@
 {
-  "model": "/home/news1/learning to colloborate/models/Qwen2.5-VL-7B-Instruct",
-  "episodes": "/home/news1/learning to colloborate/coview/experiments/phase2/iterations/v007/data/train.jsonl",
+  "model": "models/Qwen2.5-VL-7B-Instruct",
+  "episodes": "data/train.jsonl",
   "collaboration_labels": null,
   "dataset_source": null,
-  "output_root": "/home/news1/learning to colloborate/coview/runs/phase2/v011-full-1200-collab2/run-01",
+  "output_root": "runs/coview",
   "source_adapter": null,
   "resume": null,
   "seed": 20261101,

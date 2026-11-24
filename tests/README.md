@@ -1,4 +1,4 @@
-# Running the recovered tests
+# Running the tests
 
 Run the portable CPU suite with `python -m pytest` after installing `.[test]`.
 The default run explicitly skips tests marked `integration`; it does not load
@@ -18,7 +18,7 @@ COVIEW_MODEL_PATH=/path/to/Qwen2.5-VL-7B-Instruct \
 ```
 
 `COVIEW_VERL_SOURCE` must point to the complete upstream checkout matching the
-training environment, not this repository's partial `verl/` patch tree.
+training environment. CoView's [verl overlays](../patches/verl-v0.6.1/) apply to that checkout.
 Install its runtime dependencies in the integration environment. `COVIEW_MODEL_PATH`
 must contain the original local tokenizer; these tests never download model files.
 The mask tests additionally require Transformers and xgrammar. The vision hook
