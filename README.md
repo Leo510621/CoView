@@ -1,4 +1,4 @@
-![CoView. Two drone views of Innsbruck show city blocks beneath the Alps. Gold brackets mark the same building in both frames.](docs/assets/coview-cover.webp)
+![CoView — Multi-UAV visual question answering. A camera drone above the rooftops of Innsbruck with the snow-covered Alps behind it.](docs/assets/coview-cover.webp)
 
 # Multi-UAV visual question answering
 
@@ -50,4 +50,4 @@ No new license is assigned to first-party CoView code by this recovery. The upst
 
 The engineering practices are informed by the guidance linked in [Contributing](CONTRIBUTING.md#guidance). This repository does not claim certification, endorsement, or audited compliance from Oxford, Cambridge, or Google.
 
-Cover photography by TheTokl. The cover uses two cropped frames (00:14 and 00:08) from the same drone flight, with a title and framing marks added. The adapted cover is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). [Original footage](https://commons.wikimedia.org/wiki/File:Innsbruck_panoramic_by_TheTokl.webm)
+The cover pairs a cropped, color-graded frame (00:14) from TheTokl’s Innsbruck flight with an AI-generated foreground drone and project lettering. [Original footage](https://commons.wikimedia.org/wiki/File:Innsbruck_panoramic_by_TheTokl.webm) · [Cover license (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/)
