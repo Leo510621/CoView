@@ -1,4 +1,5 @@
 """Read-only episode loading with paths resolved at the manifest boundary."""
+
 from __future__ import annotations
 import json
 from pathlib import Path
@@ -19,9 +20,7 @@ def _unique_fields(pairs):
 def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
     path = Path(path)
     result = []
-    for line_number, line in enumerate(
-        path.read_text(encoding="utf-8").splitlines(), 1
-    ):
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         try:
@@ -34,8 +33,9 @@ def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
     return result
 
 
-def load_episodes(path: str | Path, *, check_images: bool = True,
-                  collaboration_labels: str | Path | None = None) -> list[Episode]:
+def load_episodes(
+    path: str | Path, *, check_images: bool = True, collaboration_labels: str | Path | None = None
+) -> list[Episode]:
     path = Path(path).resolve()
     episodes = []
     for row in read_jsonl(path):
@@ -48,9 +48,7 @@ def load_episodes(path: str | Path, *, check_images: bool = True,
         ]
         episode = Episode.from_dict(row)
         if check_images:
-            for image in [episode.local_image] + [
-                v.image for v in episode.collaborators
-            ]:
+            for image in [episode.local_image] + [v.image for v in episode.collaborators]:
                 with Image.open(image) as decoded:
                     decoded.verify()
         episodes.append(episode)
@@ -60,4 +58,5 @@ def load_episodes(path: str | Path, *, check_images: bool = True,
     if len(set(ids)) != len(ids):
         raise ValueError("episode IDs must be unique across every split")
     from .collaboration_labels import apply_collaboration_labels
+
     return apply_collaboration_labels(episodes, collaboration_labels)

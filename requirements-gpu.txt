@@ -1,0 +1,12 @@
+# Install the CUDA 12.8 Torch wheel separately if a compatible CUDA Torch is absent:
+# python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+# Source-reviewed target versions match the inspected Phase 1 server environment.
+# vLLM 0.11.0 uses Numba 0.61.2; its supported NumPy range stops before 2.3.
+numpy==2.2.6
+Pillow>=10
+tokenizers>=0.22,<0.23
+transformers==4.56.1
+peft==0.18.1
+accelerate==1.12.0
+safetensors==0.7.0
+vllm==0.11.0

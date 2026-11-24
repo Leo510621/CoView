@@ -5,6 +5,7 @@ labelled local image. Gold answers, necessity labels and full canonical records
 travel only as private trajectory metadata. No dataset filtering or label
 inference is performed here.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -25,7 +26,11 @@ def read_canonical_manifest(path):
     """Read and validate every row, retaining the source's actual labels."""
     path = Path(path).expanduser().resolve(strict=True)
     if path.suffix == ".jsonl":
-        raw = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        raw = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
     elif path.suffix == ".json":
         raw = json.loads(path.read_text(encoding="utf-8"))
     else:
@@ -91,8 +96,14 @@ def _write_once(path, text):
         os.fsync(stream.fileno())
 
 
-def prepare_dataset_bundle(manifests, schedule, output_dir, *, expected_counts=None,
-                           expected_train_visits=EXPECTED_TRAIN_VISITS):
+def prepare_dataset_bundle(
+    manifests,
+    schedule,
+    output_dir,
+    *,
+    expected_counts=None,
+    expected_train_visits=EXPECTED_TRAIN_VISITS,
+):
     """Audit all three splits and publish separate immutable working snapshots.
 
     The existing audit also checks physical-file aliases, source-group split
@@ -108,18 +119,26 @@ def prepare_dataset_bundle(manifests, schedule, output_dir, *, expected_counts=N
     for split, rows in by_split.items():
         if any(row["split"] != split for row in rows):
             raise ValueError("record split conflicts with its assigned manifest: " + split)
-    audit = audit_rows([row for rows in by_split.values() for row in rows], expected_counts=expected)
-    visits = validate_schedule(by_split["train"], _read_schedule(schedule),
-                               expected_visits=expected_train_visits)
+    audit = audit_rows(
+        [row for rows in by_split.values() for row in rows], expected_counts=expected
+    )
+    visits = validate_schedule(
+        by_split["train"], _read_schedule(schedule), expected_visits=expected_train_visits
+    )
     output = Path(output_dir).expanduser().resolve()
     paths = {split: str(output / (split + ".jsonl")) for split in EXPECTED_COUNTS}
     for split, rows in by_split.items():
-        _write_once(paths[split], "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in rows))
+        _write_once(
+            paths[split],
+            "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in rows),
+        )
     schedule_path = output / "train-schedule.json"
     _write_once(schedule_path, json.dumps(visits, ensure_ascii=False, indent=2) + "\n")
     result = {
         "schema": "coview-verl-data-v1",
-        "source_manifests": {key: str(Path(value).expanduser().resolve()) for key, value in manifests.items()},
+        "source_manifests": {
+            key: str(Path(value).expanduser().resolve()) for key, value in manifests.items()
+        },
         "manifests": paths,
         "train_schedule": str(schedule_path),
         "counts": {key: len(value) for key, value in by_split.items()},
@@ -130,7 +149,9 @@ def prepare_dataset_bundle(manifests, schedule, output_dir, *, expected_counts=N
         "labels_or_questions_modified": False,
         "test_used_for_development": False,
     }
-    _write_once(output / "data-manifest.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    _write_once(
+        output / "data-manifest.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    )
     return result
 
 
@@ -148,13 +169,15 @@ def planner_payload(row):
     local = Image.fromarray(load_image(episode.local_image))
     menu = multi_local.candidate_menu()
     sheet, preview = multi_local.candidate_contact_sheet(local, menu)
-    messages = multi_local.planner_messages(episode, local, menu,
-        candidate_sheet=sheet, local_view_id=local_view_id(episode))
+    messages = multi_local.planner_messages(
+        episode, local, menu, candidate_sheet=sheet, local_view_id=local_view_id(episode)
+    )
     return messages, sheet, preview
 
 
 class _SnapshotRows:
     """Match HF Dataset's fresh-dict indexing, which RLHFDataset mutates."""
+
     def __init__(self, rows):
         self.rows = rows
 
@@ -180,7 +203,9 @@ def __getattr__(name):
             if processor is None:
                 raise ValueError("CoViewDataset requires the actual multimodal processor")
             if config.get("filter_overlong_prompts", False):
-                raise ValueError("CoView does not silently filter questions; disable filter_overlong_prompts")
+                raise ValueError(
+                    "CoView does not silently filter questions; disable filter_overlong_prompts"
+                )
             if config.get("truncation", "error") != "error":
                 raise ValueError("CoView planner prompts must not be silently truncated")
             super().__init__(data_files, tokenizer, config, processor, max_samples)
@@ -196,7 +221,9 @@ def __getattr__(name):
             for path in self.data_files:
                 for row in read_canonical_manifest(path):
                     if row["episode_id"] in source_paths:
-                        raise ValueError("duplicate ID across source manifests: " + row["episode_id"])
+                        raise ValueError(
+                            "duplicate ID across source manifests: " + row["episode_id"]
+                        )
                     source_paths[row["episode_id"]] = path
                     rows.append(row)
             splits = {row["split"] for row in rows}
@@ -207,8 +234,13 @@ def __getattr__(name):
             if len(rows) != expected[self.coview_split]:
                 raise ValueError("source unique-question count differs from the declared split")
             if self.coview_split == "train":
-                visits = validate_schedule(rows, _read_schedule(self.config.get("coview_train_schedule")),
-                    expected_visits=self.config.get("coview_expected_train_visits", EXPECTED_TRAIN_VISITS))
+                visits = validate_schedule(
+                    rows,
+                    _read_schedule(self.config.get("coview_train_schedule")),
+                    expected_visits=self.config.get(
+                        "coview_expected_train_visits", EXPECTED_TRAIN_VISITS
+                    ),
+                )
             else:
                 visits = [row["episode_id"] for row in rows]
             self.coview_original_unique_questions = len(rows)
@@ -216,17 +248,27 @@ def __getattr__(name):
             # A caller may explicitly request a bounded integration diagnostic;
             # full scope counts remain available and the truncation is recorded.
             if self.max_samples > 0:
-                visits = visits[:self.max_samples]
+                visits = visits[: self.max_samples]
             self.coview_explicit_partial_dataset = len(visits) != self.coview_original_visit_count
             by_id = {row["episode_id"]: row for row in rows}
-            self.dataframe = _SnapshotRows([
-                {"_coview_source": by_id[identity], "data_source": "coview/" + self.coview_split,
-                 "extra_info": {"index": index, "episode_id": identity,
-                    "source_group": by_id[identity]["source_group"], "split": self.coview_split,
-                    "source_manifest": source_paths[identity], "visit_index": index,
-                    "explicit_partial_dataset": self.coview_explicit_partial_dataset}}
-                for index, identity in enumerate(visits)
-            ])
+            self.dataframe = _SnapshotRows(
+                [
+                    {
+                        "_coview_source": by_id[identity],
+                        "data_source": "coview/" + self.coview_split,
+                        "extra_info": {
+                            "index": index,
+                            "episode_id": identity,
+                            "source_group": by_id[identity]["source_group"],
+                            "split": self.coview_split,
+                            "source_manifest": source_paths[identity],
+                            "visit_index": index,
+                            "explicit_partial_dataset": self.coview_explicit_partial_dataset,
+                        },
+                    }
+                    for index, identity in enumerate(visits)
+                ]
+            )
 
         def _build_messages(self, example):
             row = example.pop("_coview_source")
@@ -239,8 +281,10 @@ def __getattr__(name):
             for message in messages:
                 content = message["content"]
                 if isinstance(content, list):
-                    message["content"] = [({"type": "image"} if part.get("type") == "image" else part)
-                                          for part in content]
+                    message["content"] = [
+                        ({"type": "image"} if part.get("type") == "image" else part)
+                        for part in content
+                    ]
             return messages
 
     CoViewDataset.__module__ = __name__
@@ -256,10 +300,25 @@ def main(argv=None):
     parser.add_argument("--schedule-config", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
-    result = prepare_dataset_bundle({key: getattr(args, key) for key in EXPECTED_COUNTS},
-                                    args.schedule_config, args.output)
-    print(json.dumps({key: result[key] for key in ("schema", "counts", "scheduled_train_visits", "manifests", "train_schedule")},
-                     ensure_ascii=False, indent=2))
+    result = prepare_dataset_bundle(
+        {key: getattr(args, key) for key in EXPECTED_COUNTS}, args.schedule_config, args.output
+    )
+    print(
+        json.dumps(
+            {
+                key: result[key]
+                for key in (
+                    "schema",
+                    "counts",
+                    "scheduled_train_visits",
+                    "manifests",
+                    "train_schedule",
+                )
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

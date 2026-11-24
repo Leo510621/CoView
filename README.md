@@ -1,33 +1,49 @@
 # CoView
 
-Private source recovery for the CoView multi-UAV visual collaboration project.
+CoView is a research implementation of multi-UAV visual collaboration: a policy requests visual evidence from another view, answers a question, and receives task, collaboration, communication, and format feedback. The recovered training integration uses verl and vLLM.
 
-## Contents
+The current source was read from the restored server on 24 November 2026. This branch adds packaging, portable test selection, and engineering documentation. The original training environment fails with an `invalid ELF header`; a separate CPU development environment is being reconstructed. GPU training and checkpoint resumption have not been revalidated.
 
-- `src/api_pipeline/`: evidence selection, prompts, model generation/scoring, and rollout tooling.
-- `src/coview_verl/`: CoView integration with verl, rewards/advantages, actor updates, checkpoints and campaign orchestration.
-- `src/collab_vlm/`: collaboration protocol, evidence geometry, data structures and scoring helpers.
-- `tests/`: 36 recovered test modules.
-- `verl/`: four recovered project overlay files, **not** the complete upstream framework.
-- `expV-l32-full270/`, `expV-l32-gate/`: recovered experiment configurations.
-- `recovery-materials/`: supplementary server tools, local selector code, historical packaging and dataset construction scripts.
-- `third_party/verl-v0.6.1/`: upstream license and notice.
+## Start here
 
-## Recovery versions
+For Python 3.10 or newer, from the repository root, create a fresh environment. Choose another unused path if the example directory already exists:
 
-The main branch assembles all code recovered for this upload. It preserves the R6 implementation without changing its training logic, and adds documentation and separately labelled source supplements.
+```sh
+python3 -m venv ../coview-cpu-env
+source ../coview-cpu-env/bin/activate
+python -m pip install -e '.[dev]'
+python -m pip check
+pytest -q
+ruff check src tests
+ruff format --check src tests
+```
 
-- `recovery/2026-11-09`: the previously saved 89-file source release.
-- `recovery/2026-11-13`: the 167-file recovery snapshot assembled from the November 11 R6 copy, supplemental server scripts, and local selector scripts.
+These commands install development dependencies from package registries. For a prepared wheelhouse and configuration composition without network access, follow [runtime reconstruction](docs/runtime-reconstruction.md). Integration tests require explicitly supplied framework, model, or dataset artifacts; inspect skip reasons with `pytest -q -rs`. See [Contributing](CONTRIBUTING.md) for test scope. CPU checks do not establish experiment reproduction.
 
-These dates identify recovered copies. They do not establish the final contents of the failed GPU-server disk. The original server Git history is unavailable; the recovery commits were created after the failure.
+## Repository map
 
-## Runtime reconstruction
+| Location | Purpose |
+| --- | --- |
+| `src/collab_vlm/` | Episode and collaboration protocols, evidence geometry, inference and scoring helpers |
+| `src/api_pipeline/` | Prompts, constrained actions, evidence selection, rollouts, and trace records |
+| `src/coview_verl/` | verl integration, rewards and advantages, actor replay, checkpoints, and campaign orchestration |
+| `tests/` | Regression tests and optional integration checks |
+| `patches/verl-v0.6.1/verl/` | Four recovered upstream overlays and a version marker; apply to a complete external verl checkout |
+| `configs/` | Historical method configuration recovered from the server |
+| `expV-l32-full270/`, `expV-l32-gate/` | Historical experiment configurations with original machine paths |
+| `recovery-materials/` | Historical packaging/builders, superseded source, and separately archived server method profiles |
+| `third_party/verl-v0.6.1/` | Preserved upstream license and notice |
 
-Read [DEPENDENCIES-AND-PROVENANCE.md](DEPENDENCIES-AND-PROVENANCE.md) before rebuilding an environment. The original migration used official verl v0.6.1. The recovered `verl/` files must be reconciled with a complete upstream checkout. Historical packaging and machine paths are retained as evidence; this upload does not assert a freshly validated runnable environment.
+Read the [architecture guide](docs/architecture.md) for module boundaries and the [runtime reconstruction guide](docs/runtime-reconstruction.md) before running a dataset or training command. Operational reports belong in the private repository; see [Security](SECURITY.md) for sensitive reports and material that must stay out of Git.
 
-Original datasets/images, model weights, API credentials and training checkpoints are not included in this code repository. A separately retained `global_step_115` checkpoint was found during recovery; its resumption has not been tested. [RECOVERY.md](RECOVERY.md) records the sources.
+## Recovery history
 
-## Upload verification
+The `recovery/2026-11-09` and `recovery/2026-11-13` branches preserve the earlier recovery copies, including R6. `recovery/2026-11-24` preserves the newly readable server source before engineering changes. These snapshot commits record recovered contents; they do not reconstruct the original server's Git chronology.
 
-The recovered implementation files were preserved byte-for-byte. All recovered Python files were checked for syntax, and the upload was screened for credentials. No GPU training, evaluation, dataset generation or deployment was started during this backup.
+Datasets and original images, model weights, API credentials, and training checkpoints are excluded. A separately retained `global_step_115` checkpoint was located during recovery; its resumption has not been tested. [RECOVERY.md](RECOVERY.md) records the sources, and [DEPENDENCIES-AND-PROVENANCE.md](DEPENDENCIES-AND-PROVENANCE.md) explains the upstream dependency and archival supplements.
+
+## Licensing and engineering guidance
+
+No new license is assigned to first-party CoView code by this recovery. The upstream [verl license](third_party/verl-v0.6.1/LICENSE) and [notice](third_party/verl-v0.6.1/Notice.txt) remain applicable to their respective material. Repository access does not replace a licensing decision by the rights holders.
+
+The engineering practices are informed by the guidance linked in [Contributing](CONTRIBUTING.md#guidance). This repository does not claim certification, endorsement, or audited compliance from Oxford, Cambridge, or Google.

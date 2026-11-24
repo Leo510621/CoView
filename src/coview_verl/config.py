@@ -4,6 +4,7 @@ The recipe adds method metadata; optimizer, FSDP, rollout and checkpoint fields
 remain official configuration options. Pure mapping helpers do not import a
 model, CUDA, Ray, Hydra or verl and can be reviewed on a CPU-only host.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -55,18 +56,39 @@ def build_rollout_limits(method):
     from api_pipeline.live_training import Limits, check_tagged_answer_budget
 
     rl, training, reward = method["rl"], method["training"], method["reward"]
-    limits = Limits(profile="qwen7b-grpo", sft_steps=0,
-        group_size=training["group_size"], max_groups=training["max_groups_per_question"],
+    limits = Limits(
+        profile="qwen7b-grpo",
+        sft_steps=0,
+        group_size=training["group_size"],
+        max_groups=training["max_groups_per_question"],
         max_helper_calls=method["selector_api"]["max_calls"],
-        grpo_learning_rate=rl["learning_rate"], replay_tolerance=0.001,
-        **{key: rl[key] for key in ("planner_tokens", "answer_tokens", "max_context", "max_response",
-            "clip_range", "max_grad_norm", "adam_beta1", "adam_beta2", "adam_eps", "weight_decay",
-            "temperature", "top_p", "top_k")},
+        grpo_learning_rate=rl["learning_rate"],
+        replay_tolerance=0.001,
+        **{
+            key: rl[key]
+            for key in (
+                "planner_tokens",
+                "answer_tokens",
+                "max_context",
+                "max_response",
+                "clip_range",
+                "max_grad_norm",
+                "adam_beta1",
+                "adam_beta2",
+                "adam_eps",
+                "weight_decay",
+                "temperature",
+                "top_p",
+                "top_k",
+            )
+        },
         reward_collaboration_weight=reward["collaboration"],
-        reward_cost_weight=reward["communication"], reward_format_weight=reward["format"],
+        reward_cost_weight=reward["communication"],
+        reward_format_weight=reward["format"],
         contrast_metric=reward["contrast_metric"],
         repeat_score_reads=method["logging"]["repeat_score_reads"],
-        replay_policy=method["replay_policy"])
+        replay_policy=method["replay_policy"],
+    )
     check_tagged_answer_budget(limits)
     return limits
 
@@ -75,7 +97,9 @@ def _validate_method(method, max_steps):
     training, rl = method["training"], method["rl"]
     _check_selector_backend(method)
     if method.get("source_adapter") is not None or method.get("resume") is not None:
-        raise ValueError("v012 starts from the base model; use official checkpoint resume separately")
+        raise ValueError(
+            "v012 starts from the base model; use official checkpoint resume separately"
+        )
     if method.get("sft", {}).get("enabled", False):
         raise ValueError("this migration is reinforcement learning, not SFT")
     if training["group_size"] < 2 or training["questions_per_update"] < 1:
@@ -89,23 +113,43 @@ def _validate_method(method, max_steps):
     if training["advantage_mode"] not in ("gdpo_two_channel", "mean_only"):
         raise ValueError("advantage_mode must be gdpo_two_channel or mean_only")
     if training["advantage_mode"] == "gdpo_two_channel":
-        if (training["advantage_task_weight"] != 1.0
-                or training["advantage_collaboration_weight"] != 2.0
-                or training["advantage_variance_floor"] != 1e-4):
-            raise ValueError("do not change CoView's accepted advantage formula during framework migration")
+        if (
+            training["advantage_task_weight"] != 1.0
+            or training["advantage_collaboration_weight"] != 2.0
+            or training["advantage_variance_floor"] != 1e-4
+        ):
+            raise ValueError(
+                "do not change CoView's accepted advantage formula during framework migration"
+            )
     if rl["top_p"] != 1.0 or rl["top_k"] != 0 or rl["temperature"] <= 0:
         raise ValueError("v012 retains the full-support constrained training sampler")
     if rl["kl_coefficient"] != 0.0:
         raise ValueError("the current migration does not introduce a KL objective")
     accepted_rewards = (
-        {"collaboration": 2.0, "communication": 0.05, "format": 0.1, "contrast_metric": "signed_linear"},
-        {"collaboration": 0.5, "communication": 0.05, "format": 0.1, "contrast_metric": "signed_linear"},
-        {"collaboration": 0.5, "communication": 0.05, "format": 0.1,
-         "contrast_metric": "signed_linear_mean"},
+        {
+            "collaboration": 2.0,
+            "communication": 0.05,
+            "format": 0.1,
+            "contrast_metric": "signed_linear",
+        },
+        {
+            "collaboration": 0.5,
+            "communication": 0.05,
+            "format": 0.1,
+            "contrast_metric": "signed_linear",
+        },
+        {
+            "collaboration": 0.5,
+            "communication": 0.05,
+            "format": 0.1,
+            "contrast_metric": "signed_linear_mean",
+        },
     )
     if method["reward"] not in accepted_rewards:
         raise ValueError("the accepted reward weights and signed linear contrast must be retained")
-    limit = training["max_updates"] if max_steps is None else _positive_integer(max_steps, "max_steps")
+    limit = (
+        training["max_updates"] if max_steps is None else _positive_integer(max_steps, "max_steps")
+    )
     if limit > training["max_updates"]:
         raise ValueError("max_steps cannot expand the approved schedule")
     return limit
@@ -114,8 +158,11 @@ def _validate_method(method, max_steps):
 def build_method_config(method_config, bundle_dir, output_root, *, max_steps=None):
     """Keep the method unchanged, relocating fresh-run artifacts and TRAIN data."""
     method = _read_method(method_config)
-    limit = _validate_method(method, max_steps)
-    bundle, output = Path(bundle_dir).expanduser().resolve(), Path(output_root).expanduser().resolve()
+    _validate_method(method, max_steps)
+    bundle, output = (
+        Path(bundle_dir).expanduser().resolve(),
+        Path(output_root).expanduser().resolve(),
+    )
     method["episodes"] = str(bundle / "train.jsonl")
     method["output_root"] = str(output)
     method["source_adapter"] = None
@@ -127,21 +174,32 @@ def build_method_config(method_config, bundle_dir, output_root, *, max_steps=Non
     # uses its own official trainer.total_training_steps cap (1, 2, then 974).
     method["training"]["checkpoint_every"] = 1
     method["training"]["collaboration_range_floor"] = collaboration_range_floor(
-        method["training"].get("collaboration_range_floor", DEFAULT_COLLABORATION_RANGE_FLOOR))
+        method["training"].get("collaboration_range_floor", DEFAULT_COLLABORATION_RANGE_FLOOR)
+    )
     # The selector provider may change mid-run; keep the switch on disk so a
     # finished run can still say which backend produced which steps.
     history = method.setdefault("provider_history", [])
-    entry = {"from_step": int(method.get("resume_from_step", 0)),
-             "backend": method["selector_backend"],
-             "model": method["selector_api"]["model"]}
+    entry = {
+        "from_step": int(method.get("resume_from_step", 0)),
+        "backend": method["selector_backend"],
+        "model": method["selector_api"]["model"],
+    }
     if not history or history[-1] != entry:
         history.append(entry)
     return method
 
 
-def build_options(method_config, bundle_dir, output_root, *, max_steps=None,
-                  resume_mode="disable", resume_from_path=None, deadline_unix=None,
-                  saved_complete_batch=None):
+def build_options(
+    method_config,
+    bundle_dir,
+    output_root,
+    *,
+    max_steps=None,
+    resume_mode="disable",
+    resume_from_path=None,
+    deadline_unix=None,
+    saved_complete_batch=None,
+):
     """Return typed dotted-path assignments to official ppo_trainer defaults."""
     method = _read_method(method_config)
     limit = _validate_method(method, max_steps)
@@ -149,20 +207,31 @@ def build_options(method_config, bundle_dir, output_root, *, max_steps=None,
         raise ValueError("resume_mode must be disable, auto, or resume_path")
     if (resume_mode == "resume_path") != (resume_from_path is not None):
         raise ValueError("resume_from_path is required only for resume_mode=resume_path")
-    if saved_complete_batch is not None and (resume_mode != "resume_path"
-            or Path(resume_from_path).name != "global_step_0"):
-        raise ValueError("saved_complete_batch requires explicit restore of checkpoint global_step_0")
+    if saved_complete_batch is not None and (
+        resume_mode != "resume_path" or Path(resume_from_path).name != "global_step_0"
+    ):
+        raise ValueError(
+            "saved_complete_batch requires explicit restore of checkpoint global_step_0"
+        )
     if resume_from_path is not None:
         resume_from_path = str(Path(resume_from_path).expanduser().resolve())
     if deadline_unix is None:
         deadline_unix = time.time() + CAMPAIGN_SECONDS
-    if isinstance(deadline_unix, bool) or not math.isfinite(float(deadline_unix)) or deadline_unix <= 0:
+    if (
+        isinstance(deadline_unix, bool)
+        or not math.isfinite(float(deadline_unix))
+        or deadline_unix <= 0
+    ):
         raise ValueError("deadline_unix must be a finite positive timestamp")
-    bundle, output = Path(bundle_dir).expanduser().resolve(), Path(output_root).expanduser().resolve()
+    bundle, output = (
+        Path(bundle_dir).expanduser().resolve(),
+        Path(output_root).expanduser().resolve(),
+    )
     rl, vllm, training = method["rl"], method["vllm"], method["training"]
     max_context = _positive_integer(rl["max_context"], "max_context")
     response_tokens = _positive_integer(rl["planner_tokens"], "planner_tokens") + _positive_integer(
-        rl["answer_tokens"], "answer_tokens")
+        rl["answer_tokens"], "answer_tokens"
+    )
     options = {
         "data.train_files": [str(bundle / "train.jsonl")],
         "data.val_files": [str(bundle / "val.jsonl")],
@@ -267,15 +336,24 @@ def build_options(method_config, bundle_dir, output_root, *, max_steps=None,
         "actor_rollout_ref.rollout.enable_prefix_caching": True,
         "actor_rollout_ref.rollout.skip_tokenizer_init": False,
         "actor_rollout_ref.rollout.engine_kwargs.vllm": {
-            "logprobs_mode": "processed_logprobs", "generation_config": "vllm",
+            "logprobs_mode": "processed_logprobs",
+            "generation_config": "vllm",
             "structured_outputs_config": {"backend": "xgrammar"},
             "worker_cls": VISION_WORKER_CLASS,
             "additional_config": {"coview_vision_attention_profile": VISION_ATTENTION_PROFILE},
-            "mm_processor_kwargs": {"use_fast": False, "min_pixels": 3136,
+            "mm_processor_kwargs": {
+                "use_fast": False,
+                "min_pixels": 3136,
                 "max_pixels": vllm["image_max_pixels"],
-                "size": {"shortest_edge": 3136, "longest_edge": vllm["image_max_pixels"]}},
+                "size": {"shortest_edge": 3136, "longest_edge": vllm["image_max_pixels"]},
+            },
             "limit_mm_per_prompt": {"image": vllm["max_images_per_prompt"], "video": 0},
             "skip_mm_profiling": vllm["skip_mm_profiling"],
+            # vLLM 0.11.0's processor cache can evict, while merging one prompt, an
+            # item it reported cached for that prompt (multimodal/processing.py
+            # _merge_mm_kwargs) -> AssertionError "Expected a cached item for mm_hash".
+            # 0 disables both mirrored caches; prefix caching still content-hashes.
+            "mm_processor_cache_gb": 0,
         },
         "actor_rollout_ref.rollout.val_kwargs.n": 1,
         "actor_rollout_ref.rollout.val_kwargs.do_sample": False,
@@ -283,18 +361,19 @@ def build_options(method_config, bundle_dir, output_root, *, max_steps=None,
         "actor_rollout_ref.rollout.val_kwargs.top_p": 1.0,
         "actor_rollout_ref.rollout.val_kwargs.top_k": -1,
         "algorithm.adv_estimator": (
-            "grpo" if method["training"]["advantage_mode"] == "mean_only" else "coview_gdpo"),
+            "grpo" if method["training"]["advantage_mode"] == "mean_only" else "coview_gdpo"
+        ),
         "algorithm.use_kl_in_reward": False,
         "algorithm.kl_ctrl.kl_coef": 0.0,
         # Official GRPO divides by the group std by default; Dr. GRPO shows that
         # inflates low-variance groups, so the mean-only recipe disables it.
-        "algorithm.norm_adv_by_std_in_grpo":
-            method["training"]["advantage_mode"] != "mean_only",
+        "algorithm.norm_adv_by_std_in_grpo": method["training"]["advantage_mode"] != "mean_only",
         "algorithm.coview_task_weight": 1.0,
         "algorithm.coview_collaboration_weight": 2.0,
         "algorithm.coview_variance_floor": 1e-4,
         "algorithm.coview_collaboration_range_floor": collaboration_range_floor(
-            method["training"].get("collaboration_range_floor", DEFAULT_COLLABORATION_RANGE_FLOOR)),
+            method["training"].get("collaboration_range_floor", DEFAULT_COLLABORATION_RANGE_FLOOR)
+        ),
         "algorithm.coview_zero_variance": "skip_update",
         "algorithm.rollout_correction.bypass_mode": False,
         "algorithm.rollout_correction.use_policy_gradient": False,
@@ -326,21 +405,34 @@ def build_options(method_config, bundle_dir, output_root, *, max_steps=None,
         "trainer.use_legacy_worker_impl": "enable",
         "trainer.rollout_data_dir": str(output / "official-rollout-records"),
         "trainer.validation_data_dir": str(output / "official-validation-records"),
-        "actor_rollout_ref.coview": {"config_path": str(output / "method-config.json"),
-            "output_root": str(output), "deadline_unix": float(deadline_unix),
+        "actor_rollout_ref.coview": {
+            "config_path": str(output / "method-config.json"),
+            "output_root": str(output),
+            "deadline_unix": float(deadline_unix),
             "official_release": OFFICIAL_RELEASE,
-            "test_manifest": str(bundle / "test.jsonl")},
+            "test_manifest": str(bundle / "test.jsonl"),
+        },
     }
     if saved_complete_batch is not None:
         options["actor_rollout_ref.coview"]["saved_complete_batch"] = {
             "source_attempt": str(Path(saved_complete_batch).expanduser().resolve()),
-            "checkpoint": str(Path(resume_from_path).expanduser().resolve())}
+            "checkpoint": str(Path(resume_from_path).expanduser().resolve()),
+        }
     return options
 
 
-def build_config(method_config, bundle_dir, output_root, *, max_steps=None,
-                 resume_mode="disable", resume_from_path=None, deadline_unix=None,
-                 official_config_dir=None, saved_complete_batch=None):
+def build_config(
+    method_config,
+    bundle_dir,
+    output_root,
+    *,
+    max_steps=None,
+    resume_mode="disable",
+    resume_from_path=None,
+    deadline_unix=None,
+    official_config_dir=None,
+    saved_complete_batch=None,
+):
     """Compose the pinned upstream YAML, then apply the typed recipe options.
 
     This does not write files, initialize a model, start Ray or run any request.
@@ -353,22 +445,32 @@ def build_config(method_config, bundle_dir, output_root, *, max_steps=None,
         spec = importlib.util.find_spec("verl")
         if spec is None or not spec.submodule_search_locations:
             raise ImportError("install the pinned official verl v0.6.1 source before composing")
-        official_config_dir = Path(next(iter(spec.submodule_search_locations))) / "trainer" / "config"
+        official_config_dir = (
+            Path(next(iter(spec.submodule_search_locations))) / "trainer" / "config"
+        )
     official_config_dir = Path(official_config_dir).resolve()
     if not (official_config_dir / "ppo_trainer.yaml").is_file():
         raise ValueError("official_config_dir must contain upstream ppo_trainer.yaml")
     with initialize_config_dir(config_dir=str(official_config_dir), version_base=None):
         config = compose(config_name="ppo_trainer")
-    options = build_options(method_config, bundle_dir, output_root, max_steps=max_steps,
-        resume_mode=resume_mode, resume_from_path=resume_from_path, deadline_unix=deadline_unix,
-        saved_complete_batch=saved_complete_batch)
+    options = build_options(
+        method_config,
+        bundle_dir,
+        output_root,
+        max_steps=max_steps,
+        resume_mode=resume_mode,
+        resume_from_path=resume_from_path,
+        deadline_unix=deadline_unix,
+        saved_complete_batch=saved_complete_batch,
+    )
     # Only explicit CoView additions and the documented official dataclass field
     # omitted from its YAML may create new keys. This catches accidental typos.
     extra_paths = {"actor_rollout_ref.actor.use_rollout_log_probs", "actor_rollout_ref.coview"}
     with open_dict(config):
         for key, value in options.items():
-            may_add = key in extra_paths or key.startswith(("data.coview_", "algorithm.coview_",
-                                                          "actor_rollout_ref.model.override_config."))
+            may_add = key in extra_paths or key.startswith(
+                ("data.coview_", "algorithm.coview_", "actor_rollout_ref.model.override_config.")
+            )
             parent_key, field = key.rsplit(".", 1)
             parent = OmegaConf.select(config, parent_key)
             # DictConfig membership treats mandatory values ("???") as
@@ -385,25 +487,43 @@ def main(argv=None):
     parser.add_argument("--bundle-dir", required=True)
     parser.add_argument("--output-root", required=True)
     parser.add_argument("--max-steps", type=int)
-    parser.add_argument("--resume-mode", choices=("disable", "auto", "resume_path"), default="disable")
+    parser.add_argument(
+        "--resume-mode", choices=("disable", "auto", "resume_path"), default="disable"
+    )
     parser.add_argument("--resume-from-path")
-    parser.add_argument("--saved-complete-batch", help="One preserved, unupdated step-one rollout directory")
+    parser.add_argument(
+        "--saved-complete-batch", help="One preserved, unupdated step-one rollout directory"
+    )
     parser.add_argument("--deadline-unix", type=float)
     parser.add_argument("--official-config-dir")
     args = parser.parse_args(argv)
     output = Path(args.output_root).expanduser().resolve()
     yaml_path, method_path = output / "verl-config.yaml", output / "method-config.json"
     if yaml_path.exists() or method_path.exists():
-        raise FileExistsError("keep existing run configs immutable; use them for resume or choose a fresh output root")
+        raise FileExistsError(
+            "keep existing run configs immutable; use them for resume or choose a fresh output root"
+        )
     config = build_config(**vars(args))
-    method = build_method_config(args.method_config, args.bundle_dir, args.output_root, max_steps=args.max_steps)
+    method = build_method_config(
+        args.method_config, args.bundle_dir, args.output_root, max_steps=args.max_steps
+    )
     from omegaconf import OmegaConf
+
     output.mkdir(parents=True, exist_ok=True)
     method_path.write_text(json.dumps(method, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     OmegaConf.save(config, yaml_path, resolve=True)
-    print(json.dumps({"method_config": str(method_path), "verl_config": str(yaml_path),
-        "official_release": OFFICIAL_RELEASE, "optimizer_step_limit": config.trainer.total_training_steps,
-        "training_started": False}, indent=2))
+    print(
+        json.dumps(
+            {
+                "method_config": str(method_path),
+                "verl_config": str(yaml_path),
+                "official_release": OFFICIAL_RELEASE,
+                "optimizer_step_limit": config.trainer.total_training_steps,
+                "training_started": False,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

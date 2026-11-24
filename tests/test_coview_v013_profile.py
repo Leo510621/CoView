@@ -1,5 +1,10 @@
 """v013 profile: grammar v7 equals v6, mask cache, vision flash scope restores hooks."""
+
 import unittest
+import os
+from pathlib import Path
+
+import pytest
 from types import SimpleNamespace
 
 import torch
@@ -7,14 +12,15 @@ import torch
 from api_pipeline import action_constraints as ac
 from api_pipeline.vllm_worker import qwen_vision_flash_scope
 
-MODEL = "/home/news1/learning to colloborate/models/Qwen2.5-VL-7B-Instruct"
 V6_TEXT = r'text ::= "\"" json_character+ "\""'
 V6_TAIL = r'request_tail ::= json_character* "\""'
 
 
 def tokenizer():
     from transformers import AutoTokenizer
-    return AutoTokenizer.from_pretrained(MODEL, local_files_only=True)
+
+    model = Path(os.environ["COVIEW_MODEL_PATH"]).expanduser().resolve()
+    return AutoTokenizer.from_pretrained(str(model), local_files_only=True)
 
 
 def v6_spec(v7):
@@ -35,18 +41,22 @@ class GrammarV7Tests(unittest.TestCase):
         self.assertIn(ac._V6, ac.REPLAY_VERSIONS)
         self.assertEqual(ac.planner_constraint(("UAV2",))["version"], ac.VERSION)
 
+    @pytest.mark.integration(model=True, packages=("transformers", "xgrammar"))
     def test_v7_masks_equal_v6(self):
         tok = tokenizer()
         v7 = ac.planner_constraint(("UAV2", "UAV3"))
         v6 = v6_spec(v7)
-        samples = ['{"local_observation":"A white H, tab\\t and a quote \\" here.","local_evidence":',
-        '{"local_observation":"x\\u00e9y plain text","local_evidence":']
+        samples = [
+            '{"local_observation":"A white H, tab\\t and a quote \\" here.","local_evidence":',
+            '{"local_observation":"x\\u00e9y plain text","local_evidence":',
+        ]
         for sample in samples:
             ids = tok.encode(sample)
             left = ac._sequence_token_mask(tok, 152064, ids, v6)
             right = ac._sequence_token_mask(tok, 152064, ids, v7)
             self.assertTrue(torch.equal(left, right), sample)
 
+    @pytest.mark.integration(model=True, packages=("transformers", "xgrammar"))
     def test_mask_cache_reuses_result(self):
         tok = tokenizer()
         spec = ac.planner_constraint(("UAV2",))
@@ -56,6 +66,7 @@ class GrammarV7Tests(unittest.TestCase):
         self.assertEqual(ac.precompute_sequence_masks(tok, 152064, [(ids, spec)]), 0)
 
 
+@pytest.mark.integration(packages=("flash_attn",))
 class VisionFlashScopeTests(unittest.TestCase):
     def test_routes_to_fallback_and_restores_even_on_error(self):
         original = lambda *args, **kwargs: "original"

@@ -1,4 +1,5 @@
 """Small, finite selector replies and illustrative answer-blind demonstrations."""
+
 from __future__ import annotations
 
 import json
@@ -13,49 +14,69 @@ SELECTOR_PROMPT_VERSION = "selector-prompts-v4-request-only-similar-donor"
 _PHRASE = {"type": "string", "minLength": 1}
 
 ORIGINAL_SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "properties": {"think": dict(_PHRASE), "subject": dict(_PHRASE),
-                   "choice": {"type": "string"}},
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {"think": dict(_PHRASE), "subject": dict(_PHRASE), "choice": {"type": "string"}},
     "required": ["think", "subject", "choice"],
 }
 
 _FEATURES = {
-    "type": "object", "additionalProperties": False,
+    "type": "object",
+    "additionalProperties": False,
     "properties": {"subject": dict(_PHRASE), "color": dict(_PHRASE), "texture": dict(_PHRASE)},
     "required": ["subject", "color", "texture"],
 }
 
 DONOR_SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "properties": {"think": dict(_PHRASE), "reference": _FEATURES,
-                   "replacement": _FEATURES, "choice": {"type": "string"}},
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "think": dict(_PHRASE),
+        "reference": _FEATURES,
+        "replacement": _FEATURES,
+        "choice": {"type": "string"},
+    },
     "required": ["think", "reference", "replacement", "choice"],
 }
 
 # JSON-only output examples. Illustrative IDs are deliberately unlike any real
 # offered ID; the actual choice is still enforced by the candidate enum.
-ORIGINAL_EXAMPLE = ('JSON output example (illustrative values):\n'
+ORIGINAL_EXAMPLE = (
+    "JSON output example (illustrative values):\n"
     '{"think":"The crop shows the requested bin\'s complete lid and its identifying '
-    'fence corner.","subject":"The blue bin beside the gray fence","choice":"EXAMPLE_C01"}')
+    'fence corner.","subject":"The blue bin beside the gray fence","choice":"EXAMPLE_C01"}'
+)
 
-DONOR_EXAMPLE = ('JSON output example (illustrative values):\n'
+DONOR_EXAMPLE = (
+    "JSON output example (illustrative values):\n"
     '{"think":"The candidate matches the blue plastic surface and gray surroundings '
     'while excluding the requested bin\'s lid.","reference":{"subject":"Bin with visible '
     'domed lid beside a fence","color":"Blue bin; gray fence","texture":"Smooth plastic '
     'with light scuffs"},"replacement":{"subject":"Another bin body with its lid outside '
     'the crop","color":"Blue bin; gray pavement","texture":"Smooth plastic with light '
-    'scuffs"},"choice":"EXAMPLE_D01"}')
+    'scuffs"},"choice":"EXAMPLE_D01"}'
+)
 
 
 def original_schema(candidates):
-    schema = {**ORIGINAL_SCHEMA, "properties": {**ORIGINAL_SCHEMA["properties"],
-              "choice": {"type": "string", "enum": list(candidates)}}}
+    schema = {
+        **ORIGINAL_SCHEMA,
+        "properties": {
+            **ORIGINAL_SCHEMA["properties"],
+            "choice": {"type": "string", "enum": list(candidates)},
+        },
+    }
     return schema
 
 
 def donor_schema(candidates):
-    schema = {**DONOR_SCHEMA, "properties": {**DONOR_SCHEMA["properties"],
-              "choice": {"type": "string", "enum": list(candidates)}}}
+    schema = {
+        **DONOR_SCHEMA,
+        "properties": {
+            **DONOR_SCHEMA["properties"],
+            "choice": {"type": "string", "enum": list(candidates)},
+        },
+    }
     return schema
 
 
@@ -96,10 +117,12 @@ REVIEW_REASONS_BY_STATUS = {
 }
 REVIEW_REASONS = tuple(code for codes in REVIEW_REASONS_BY_STATUS.values() for code in codes)
 REVIEW_SCHEMA = {
-    "type": "object", "additionalProperties": False,
+    "type": "object",
+    "additionalProperties": False,
     "properties": {
         "role_consistency": {"type": "string", "enum": list(REVIEW_STATUSES)},
-        "reason_code": {"type": "string", "enum": list(REVIEW_REASONS)}},
+        "reason_code": {"type": "string", "enum": list(REVIEW_REASONS)},
+    },
     "required": ["role_consistency", "reason_code"],
 }
 
@@ -123,11 +146,18 @@ def legacy_choice_schema(candidates, role):
     Kept separate so the new multi-region roles cannot emit or require a
     status, and so the legacy path is not silently migrated.
     """
-    return {"type": "object", "additionalProperties": False,
-        "properties": {"choice": {"type": "string", "enum": list(candidates)},
-                       "status": {"type": "string", "enum": list(
-                           REMOTE_STATUSES if role == "remote" else DONOR_STATUSES)}},
-        "required": ["choice", "status"]}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "choice": {"type": "string", "enum": list(candidates)},
+            "status": {
+                "type": "string",
+                "enum": list(REMOTE_STATUSES if role == "remote" else DONOR_STATUSES),
+            },
+        },
+        "required": ["choice", "status"],
+    }
 
 
 def legacy_parse_choice(response, candidates, role):
@@ -155,8 +185,9 @@ def strict_json_object(text):
     try:
         if type(text) is not str:
             raise SelectorResponseError("non_text_completion")
-        value = json.loads(text, object_pairs_hook=unique,
-                           parse_float=finite, parse_constant=reject_constant)
+        value = json.loads(
+            text, object_pairs_hook=unique, parse_float=finite, parse_constant=reject_constant
+        )
     except (ValueError, TypeError) as error:
         if isinstance(error, SelectorResponseError):
             raise
@@ -172,8 +203,11 @@ def message_text(response):
         raise SelectorResponseError("invalid_completion_choices")
     choice = choices[0]
     if choice.get("finish_reason") != "stop":
-        raise SelectorResponseError("completion_length" if choice.get("finish_reason") == "length"
-                                    else "unfinished_completion")
+        raise SelectorResponseError(
+            "completion_length"
+            if choice.get("finish_reason") == "length"
+            else "unfinished_completion"
+        )
     message = choice.get("message")
     if type(message) is not dict or message.get("role", "assistant") != "assistant":
         raise SelectorResponseError("invalid_assistant_message")
@@ -186,8 +220,14 @@ def message_text(response):
 def validate_schema(value, schema):
     """Validate the bounded object/enum schemas used by our selector payloads."""
     kind = schema.get("type")
-    types = {"object": dict, "array": list, "string": str, "integer": int,
-             "boolean": bool, "null": type(None)}
+    types = {
+        "object": dict,
+        "array": list,
+        "string": str,
+        "integer": int,
+        "boolean": bool,
+        "null": type(None),
+    }
     if kind in types and type(value) is not types[kind]:
         raise SelectorResponseError("response_schema_type")
     if kind == "number" and (type(value) not in (int, float) or not math.isfinite(value)):
@@ -211,9 +251,14 @@ def validate_schema(value, schema):
         if "items" in schema:
             for item in value:
                 validate_schema(item, schema["items"])
-    if type(value) is str and not schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", math.inf):
+    if type(value) is str and not schema.get("minLength", 0) <= len(value) <= schema.get(
+        "maxLength", math.inf
+    ):
         raise SelectorResponseError("response_schema_text_length")
-    if schema == REVIEW_SCHEMA and value["reason_code"] not in REVIEW_REASONS_BY_STATUS[value["role_consistency"]]:
+    if (
+        schema == REVIEW_SCHEMA
+        and value["reason_code"] not in REVIEW_REASONS_BY_STATUS[value["role_consistency"]]
+    ):
         raise SelectorResponseError("inconsistent_review_reason_code")
     return value
 

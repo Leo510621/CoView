@@ -1,4 +1,5 @@
 """Canonical source grids and actual transmitted block packets."""
+
 from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,8 +53,10 @@ def letterbox(image: Image.Image) -> Image.Image:
     """Fit the whole source at its own aspect ratio, centred on a padded frame."""
     width, height = image.size
     scale = min(FRAME_WIDTH / width, FRAME_HEIGHT / height)
-    size = (min(FRAME_WIDTH, max(1, round(width * scale))),
-            min(FRAME_HEIGHT, max(1, round(height * scale))))
+    size = (
+        min(FRAME_WIDTH, max(1, round(width * scale))),
+        min(FRAME_HEIGHT, max(1, round(height * scale))),
+    )
     if size != image.size:
         image = image.resize(size, Image.Resampling.LANCZOS)
     canvas = Image.new("RGB", FRAME_SIZE, (LETTERBOX_FILL,) * 3)
@@ -83,21 +86,6 @@ def load_image(value: Any) -> np.ndarray:
     return _frozen(np.asarray(image))
 
 
-class NativeGrid:
-    """One consistent source-content transform with 256 usable cells."""
-
-    def __init__(self, image: Any) -> None:
-        self.pixels = load_image(image)
-
-    @property
-    def image(self) -> Image.Image:
-        return Image.fromarray(self.pixels.copy())
-
-    @property
-    def cells(self) -> tuple[int, ...]:
-        return tuple(range(CELL_COUNT))
-
-
 def _canonical(pixels: np.ndarray) -> np.ndarray:
     if (
         not isinstance(pixels, np.ndarray)
@@ -123,8 +111,10 @@ def checked_cells(value: Sequence[int], *, count: int | None = None) -> tuple[in
 
 def cell_slice(cell: int) -> tuple[slice, slice]:
     row, column = divmod(cell, GRID)
-    return (slice(row * BLOCK_HEIGHT, (row + 1) * BLOCK_HEIGHT),
-            slice(column * BLOCK_WIDTH, (column + 1) * BLOCK_WIDTH))
+    return (
+        slice(row * BLOCK_HEIGHT, (row + 1) * BLOCK_HEIGHT),
+        slice(column * BLOCK_WIDTH, (column + 1) * BLOCK_WIDTH),
+    )
 
 
 @dataclass(frozen=True, eq=False)
@@ -144,14 +134,20 @@ class BlockPacket:
 
     def __post_init__(self) -> None:
         cells = checked_cells(self.cells)
-        display = cells if self.display_cells is None else checked_cells(self.display_cells, count=len(cells))
+        display = (
+            cells
+            if self.display_cells is None
+            else checked_cells(self.display_cells, count=len(cells))
+        )
         if (
             not isinstance(self.pixels, np.ndarray)
             or self.pixels.dtype != np.uint8
             or self.pixels.shape != (len(cells), BLOCK_HEIGHT, BLOCK_WIDTH, 3)
         ):
-            raise EvidenceError("packet pixels must contain exactly N RGB %dx%d blocks"
-                                % (BLOCK_WIDTH, BLOCK_HEIGHT))
+            raise EvidenceError(
+                "packet pixels must contain exactly N RGB %dx%d blocks"
+                % (BLOCK_WIDTH, BLOCK_HEIGHT)
+            )
         object.__setattr__(self, "cells", cells)
         object.__setattr__(self, "display_cells", display)
         object.__setattr__(self, "pixels", _frozen(self.pixels))
@@ -169,7 +165,9 @@ class BlockPacket:
         pixels = _canonical(image)
         selected = checked_cells(cells)
         blocks = np.stack([pixels[cell_slice(cell)] for cell in selected])
-        return cls(selected, blocks, source, None if display_cells is None else tuple(display_cells))
+        return cls(
+            selected, blocks, source, None if display_cells is None else tuple(display_cells)
+        )
 
     @property
     def block_count(self) -> int:

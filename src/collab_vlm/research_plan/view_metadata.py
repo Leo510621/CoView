@@ -5,6 +5,7 @@ categorical fields are eligible for the request prompt; scene prose, object
 positions, relations and collaboration advice never pass through this module.
 The projection takes no question, options, labels, annotations or image pixels.
 """
+
 from __future__ import annotations
 
 import ast
@@ -13,7 +14,9 @@ import re
 
 
 METADATA_PROJECTION_VERSION = "coarse-view-metadata-v1"
-UNAVAILABLE_DESCRIPTION = "Coarse view metadata are unavailable. Camera coverage and pose are unknown."
+UNAVAILABLE_DESCRIPTION = (
+    "Coarse view metadata are unavailable. Camera coverage and pose are unknown."
+)
 _CATEGORIES = {"Vehicles": "vehicles", "Pedestrians": "pedestrians", "Bicycles": "bicycles"}
 _QUALITY = {
     "excellent": (5, "Sharp, clean, balanced colors, no artifacts"),
@@ -47,13 +50,18 @@ def _categories(raw):
         if len(raw) > 256:
             raise ValueError("category field exceeds its bounded grammar")
         value = ast.parse(raw, mode="eval").body
-        if (not isinstance(value, ast.Dict) or len(value.keys) != 1
-                or not isinstance(value.keys[0], ast.Constant) or value.keys[0].value != "choices"
-                or not isinstance(value.values[0], ast.List)):
+        if (
+            not isinstance(value, ast.Dict)
+            or len(value.keys) != 1
+            or not isinstance(value.keys[0], ast.Constant)
+            or value.keys[0].value != "choices"
+            or not isinstance(value.values[0], ast.List)
+        ):
             raise ValueError("category field requires one explicit choices list")
         items = value.values[0].elts
         if not 1 <= len(items) <= len(_CATEGORIES) or any(
-                not isinstance(item, ast.Constant) or type(item.value) is not str for item in items):
+            not isinstance(item, ast.Constant) or type(item.value) is not str for item in items
+        ):
             raise ValueError("category choices must be bounded strings")
         values = [item.value for item in items]
     if len(set(values)) != len(values) or any(value not in _CATEGORIES for value in values):
@@ -63,7 +71,9 @@ def _categories(raw):
 
 
 def _quality(raw):
-    match = re.fullmatch(r"(Excellent|Good|Fair|Poor)\s*\(([1-5])/5\)(?:\s*-\s*(.+))?", raw, re.IGNORECASE)
+    match = re.fullmatch(
+        r"(Excellent|Good|Fair|Poor)\s*\(([1-5])/5\)(?:\s*-\s*(.+))?", raw, re.IGNORECASE
+    )
     if match is None:
         raise ValueError("quality must be an explicit enumerated rating")
     name = match[1].lower()
@@ -105,12 +115,16 @@ def project_view_metadata(raw_description: str) -> PublicViewMetadata:
     for index, match in enumerate(matches):
         name = match[1]
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        value = text[match.end():end].rstrip(". \t\r\n")
+        value = text[match.end() : end].rstrip(". \t\r\n")
         if name in fields or not value:
             return _unavailable("invalid_structured_withheld")
         fields[name] = value
     try:
-        categories = _categories(fields["Visible object category"]) if "Visible object category" in fields else ()
+        categories = (
+            _categories(fields["Visible object category"])
+            if "Visible object category" in fields
+            else ()
+        )
         quality = _quality(fields["Image quality"]) if "Image quality" in fields else None
         usability = _usability(fields["Image usability"]) if "Image usability" in fields else None
     except (ValueError, SyntaxError, TypeError):
@@ -121,10 +135,17 @@ def project_view_metadata(raw_description: str) -> PublicViewMetadata:
     if quality is not None:
         parts.append(f"Image quality: {quality[0]} ({quality[1]}/5).")
     if usability is not None:
-        parts.append(f"Image usability: {'available' if usability else 'unavailable'} ({usability}).")
+        parts.append(
+            f"Image usability: {'available' if usability else 'unavailable'} ({usability})."
+        )
     parts.append("Camera coverage and pose metadata are unavailable.")
-    return PublicViewMetadata(" ".join(parts), "structured", categories,
-                              quality[1] if quality is not None else None, usability)
+    return PublicViewMetadata(
+        " ".join(parts),
+        "structured",
+        categories,
+        quality[1] if quality is not None else None,
+        usability,
+    )
 
 
 def coarse_view_description(raw_description: str) -> str:

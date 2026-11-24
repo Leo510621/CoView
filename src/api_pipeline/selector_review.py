@@ -5,14 +5,20 @@ selection note. They do not certify that a distractor is uninformative, establis
 the RP theorem's assumptions, or impose an answer-accuracy acceptance threshold.
 The caller owns bounded retries and preserves every selection/review attempt.
 """
+
 from __future__ import annotations
 
 import json
 from typing import Mapping
 
 from .core import Contract, Rect, canonical_json
-from .selector_protocol import (FEW_SHOT_DEMONSTRATIONS, REVIEW_SCHEMA, REVIEW_STATUSES,
-                                strict_json_object, validate_schema)
+from .selector_protocol import (
+    FEW_SHOT_DEMONSTRATIONS,
+    REVIEW_SCHEMA,
+    REVIEW_STATUSES as REVIEW_STATUSES,
+    strict_json_object,
+    validate_schema,
+)
 
 
 REVIEW_ROLES = ("local_donor", "same_case", "cross_case")
@@ -41,8 +47,9 @@ _ROLE_GOALS = {
 }
 
 
-def review_context(*, question: str, frozen_contract: Mapping, role: str,
-                   rectangle: Mapping, selection_note: str) -> dict:
+def review_context(
+    *, question: str, frozen_contract: Mapping, role: str, rectangle: Mapping, selection_note: str
+) -> dict:
     """Construct only the allowed fields; no episode/options/target is accepted."""
     if role not in REVIEW_ROLES:
         raise ValueError("review requires a replacement-selection role")
@@ -52,7 +59,9 @@ def review_context(*, question: str, frozen_contract: Mapping, role: str,
         raise ValueError("review selection note must be nonempty text")
     if not isinstance(frozen_contract, Mapping):
         raise ValueError("review frozen contract must be a mapping")
-    contract = Contract.parse(json.dumps(dict(frozen_contract)), [frozen_contract.get("collaborator")])
+    contract = Contract.parse(
+        json.dumps(dict(frozen_contract)), [frozen_contract.get("collaborator")]
+    )
     rect = Rect.parse(dict(rectangle))
     return {
         "question": question,
@@ -66,12 +75,20 @@ def review_context(*, question: str, frozen_contract: Mapping, role: str,
 def review_prompt(context: dict) -> str:
     """Describe a consistency check, not a probability/reward optimisation loop."""
     if type(context) is not dict or set(context) != {
-        "question", "frozen_contract", "selection_task", "rectangle", "selector_note"
+        "question",
+        "frozen_contract",
+        "selection_task",
+        "rectangle",
+        "selector_note",
     }:
         raise ValueError("review context must contain exactly the allowed blind fields")
-    checked = review_context(question=context["question"], frozen_contract=context["frozen_contract"],
-                             role=context["selection_task"], rectangle=context["rectangle"],
-                             selection_note=context["selector_note"])
+    checked = review_context(
+        question=context["question"],
+        frozen_contract=context["frozen_contract"],
+        role=context["selection_task"],
+        rectangle=context["rectangle"],
+        selection_note=context["selector_note"],
+    )
     return (
         "You are an answer-blind reviewer of an image-region replacement selection. "
         "The supplied images are explicitly labelled FULL SOURCE, REFERENCE and "
@@ -81,7 +98,9 @@ def review_prompt(context: dict) -> str:
         "image truth. Do not answer the question, infer an option label, rewrite "
         "the contract or optimise a probability/reward. Choices, ground truth and "
         "model probabilities are unavailable.\n\n"
-        + FEW_SHOT_DEMONSTRATIONS + "\n" + _ROLE_GOALS[checked["selection_task"]]
+        + FEW_SHOT_DEMONSTRATIONS
+        + "\n"
+        + _ROLE_GOALS[checked["selection_task"]]
         + "\n\nThe intended intervention REMOVES the particular useful evidence described above. "
         "Absence of that fact in the selected replacement is intended; it is not a reason to reject the crop. "
         "Never call a crop contradictory merely because it fails to preserve the reference's useful fact. "

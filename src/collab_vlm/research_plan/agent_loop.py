@@ -1,12 +1,18 @@
 """Typed stage values and unchanged conversation serialization for local training."""
+
 from __future__ import annotations
 from dataclasses import dataclass, field
 import math
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 import numpy as np
 from PIL import Image
 from .protocol import Contract, Episode, RequestRule
-from .prompts import answer_choices_message, answer_tool_message, planner_messages, revision_tool_message
+from .prompts import (
+    answer_choices_message,
+    answer_tool_message as answer_tool_message,
+    planner_messages,
+    revision_tool_message,
+)
 
 
 class EpisodeExecutionError(RuntimeError):
@@ -69,9 +75,16 @@ def _checked_generation(value: Generation, limit: int) -> Generation:
     return value
 
 
-def _conversation(episode: Episode, contract: Contract, contract_text: str,
-                  local: Any, remote: Any, *, request_rule: RequestRule | None = None,
-                  provisional_contract_text: str | None = None) -> list[Mapping[str, Any]]:
+def _conversation(
+    episode: Episode,
+    contract: Contract,
+    contract_text: str,
+    local: Any,
+    remote: Any,
+    *,
+    request_rule: RequestRule | None = None,
+    provisional_contract_text: str | None = None,
+) -> list[Mapping[str, Any]]:
     # ISOLATED ANSWER CONTEXT. `local` and `remote` are the two real evidence
     # crops E_L and E_R, not the full local image and a gray canvas. The planner
     # conversation, the full local image, every full-image description and the
@@ -81,18 +94,22 @@ def _conversation(episode: Episode, contract: Contract, contract_text: str,
     requests = request_rule or RequestRule()
     if provisional_contract_text is None:
         from .newflow import answer_messages
-        return answer_messages(episode, _image(local), _image(remote),
-                               "LOCAL", contract.collaborator)
+
+        return answer_messages(
+            episode, _image(local), _image(remote), "LOCAL", contract.collaborator
+        )
     # The legacy revision protocol is incompatible with an isolated answer
     # context: it answers inside the planner conversation by construction.
     raise EpisodeExecutionError(
-        "the revision protocol cannot run under the isolated two-crop answer context")
+        "the revision protocol cannot run under the isolated two-crop answer context"
+    )
     if False:
         messages = list(planner_messages(episode, _image(local), request_rule=requests))
         if not requests.revise_after_retrieval:
             raise EpisodeExecutionError("revision history requires the revision request rule")
-        provisional = Contract.parse(provisional_contract_text,
-                                     [view.id for view in episode.collaborators], rule=requests)
+        provisional = Contract.parse(
+            provisional_contract_text, [view.id for view in episode.collaborators], rule=requests
+        )
         if provisional.revise(contract_text) != contract:
             raise EpisodeExecutionError("revision history does not reconstruct the final contract")
         messages.append({"role": "assistant", "content": provisional_contract_text})

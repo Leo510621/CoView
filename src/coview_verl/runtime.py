@@ -4,6 +4,7 @@ Installed verl/Transformers sources and vLLM's native language attention are
 unchanged. The optional external FlashAttention extension is probed for actual
 importability, rather than assuming that an installed distribution is usable.
 """
+
 from contextlib import contextmanager
 import importlib
 import sys
@@ -37,19 +38,27 @@ def fail_on_clone_warnings(failures):
 def _require_single_rank_no_shard(model):
     import torch
     from torch.distributed.fsdp import FullyShardedDataParallel as FSDP, ShardingStrategy
-    if (not isinstance(model, FSDP) or torch.distributed.get_world_size() != 1
-            or model.sharding_strategy != ShardingStrategy.NO_SHARD
-            or not model._use_orig_params):
-        raise ValueError("CPU export compatibility requires FSDP1 NO_SHARD, world size 1, use_orig_params")
-    if any(module.sharding_strategy != ShardingStrategy.NO_SHARD
-           for module in model.modules() if isinstance(module, FSDP)):
+
+    if (
+        not isinstance(model, FSDP)
+        or torch.distributed.get_world_size() != 1
+        or model.sharding_strategy != ShardingStrategy.NO_SHARD
+        or not model._use_orig_params
+    ):
+        raise ValueError(
+            "CPU export compatibility requires FSDP1 NO_SHARD, world size 1, use_orig_params"
+        )
+    if any(
+        module.sharding_strategy != ShardingStrategy.NO_SHARD
+        for module in model.modules()
+        if isinstance(module, FSDP)
+    ):
         raise ValueError("all nested export FSDP modules must use NO_SHARD")
-
-
 
 
 class _WritebackEvidence(dict):
     """JSON evidence plus process-local Parameter references, never serialized."""
+
     original_parameters = None
 
 
@@ -76,7 +85,15 @@ def no_shard_writeback_scope(model):
     if not handles:
         raise RuntimeError("initialize FSDP before entering the NO_SHARD writeback scope")
     original = FlatParamHandle._writeback_tensor
-    expected_arguments = ("self", "src_tensor", "dst_tensor", "tensor_index", "expected_shape", "offset", "is_param")
+    expected_arguments = (
+        "self",
+        "src_tensor",
+        "dst_tensor",
+        "tensor_index",
+        "expected_shape",
+        "offset",
+        "is_param",
+    )
     if tuple(inspect.signature(original).parameters) != expected_arguments:
         raise RuntimeError("unexpected PyTorch writeback signature; backport not applied")
     if getattr(original, "_coview_no_shard_writeback", False):
@@ -86,22 +103,40 @@ def no_shard_writeback_scope(model):
     # Frozen NO_SHARD handles can substitute forward Tensor views into _params
     # during a second forward before backward. Recreating Parameters afterwards
     # would lose those original identities and can retain old GPU storage.
-    original_parameters = [(handle, tuple(handle.flat_param._params),
-                            tuple(handle.flat_param._shared_params)) for handle in handles]
-    if any(not isinstance(parameter, torch.nn.Parameter)
-           for _, primary, shared in original_parameters for parameter in (*primary, *shared)):
-        raise RuntimeError("writeback scope requires original registered Parameter objects at entry")
-    evidence = _WritebackEvidence({"profile": "torch2_8_no_shard_upstream_writeback_flatten",
-        "upstream_pull_request": "https://github.com/pytorch/pytorch/pull/154369",
-        "scope_handle_count": len(selected), "installed_source_changed": False,
-        "calls": 0, "parameter_sources_flattened": 0, "gradient_sources_flattened": 0,
-        "multidimensional_parameter_sources": 0, "multidimensional_gradient_sources": 0,
-        "none_sources_delegated": 0, "sharded_or_other_model_semantics_changed": False})
+    original_parameters = [
+        (handle, tuple(handle.flat_param._params), tuple(handle.flat_param._shared_params))
+        for handle in handles
+    ]
+    if any(
+        not isinstance(parameter, torch.nn.Parameter)
+        for _, primary, shared in original_parameters
+        for parameter in (*primary, *shared)
+    ):
+        raise RuntimeError(
+            "writeback scope requires original registered Parameter objects at entry"
+        )
+    evidence = _WritebackEvidence(
+        {
+            "profile": "torch2_8_no_shard_upstream_writeback_flatten",
+            "upstream_pull_request": "https://github.com/pytorch/pytorch/pull/154369",
+            "scope_handle_count": len(selected),
+            "installed_source_changed": False,
+            "calls": 0,
+            "parameter_sources_flattened": 0,
+            "gradient_sources_flattened": 0,
+            "multidimensional_parameter_sources": 0,
+            "multidimensional_gradient_sources": 0,
+            "none_sources_delegated": 0,
+            "sharded_or_other_model_semantics_changed": False,
+        }
+    )
     evidence.original_parameters = original_parameters
 
     def writeback(handle, src_tensor, dst_tensor, tensor_index, expected_shape, offset, is_param):
         if id(handle) not in selected or handle.uses_sharded_strategy:
-            return original(handle, src_tensor, dst_tensor, tensor_index, expected_shape, offset, is_param)
+            return original(
+                handle, src_tensor, dst_tensor, tensor_index, expected_shape, offset, is_param
+            )
         evidence["calls"] += 1
         if src_tensor is None:
             evidence["none_sources_delegated"] += 1
@@ -112,7 +147,9 @@ def no_shard_writeback_scope(model):
             # Exact upstream semantics: view, not reshape/clone/truncation.
             # Genuine changed numel and non-contiguous sources still fail.
             src_tensor = src_tensor.view(-1)
-        return original(handle, src_tensor, dst_tensor, tensor_index, expected_shape, offset, is_param)
+        return original(
+            handle, src_tensor, dst_tensor, tensor_index, expected_shape, offset, is_param
+        )
 
     writeback._coview_no_shard_writeback = True
     FlatParamHandle._writeback_tensor = writeback
@@ -124,9 +161,14 @@ def no_shard_writeback_scope(model):
 
 def restore_completed_no_shard_registration(model, writeback_evidence):
     """Call after recording the real optimizer step, before releasing views."""
-    if not isinstance(writeback_evidence, _WritebackEvidence) or writeback_evidence.original_parameters is None:
+    if (
+        not isinstance(writeback_evidence, _WritebackEvidence)
+        or writeback_evidence.original_parameters is None
+    ):
         raise RuntimeError("registration restore requires its completed writeback scope snapshot")
-    evidence = _restore_completed_no_shard_registration(model, writeback_evidence.original_parameters)
+    evidence = _restore_completed_no_shard_registration(
+        model, writeback_evidence.original_parameters
+    )
     writeback_evidence.original_parameters = None
     return evidence
 
@@ -144,11 +186,15 @@ def _restore_completed_no_shard_registration(model, original_parameters):
     from torch.distributed.fsdp._flat_param import HandleTrainingState
 
     states = [module for module in model.modules() if isinstance(module, FSDP)]
-    if any(module.training_state != TrainingState.IDLE or
-           getattr(module, "_post_backward_callback_queued", False) for module in states):
+    if any(
+        module.training_state != TrainingState.IDLE
+        or getattr(module, "_post_backward_callback_queued", False)
+        for module in states
+    ):
         raise RuntimeError("cannot restore registration during forward/backward")
     restored = []
     total = missing = replaced = 0
+
     # Compare bounded chunks rather than allocating another complete root
     # parameter on either device. No value is copied into model storage here.
     def exact_values(left, right):
@@ -158,17 +204,19 @@ def _restore_completed_no_shard_registration(model, original_parameters):
         if left.device == right.device and a.data_ptr() == b.data_ptr():
             return True
         for start in range(0, a.numel(), 1048576):
-            if not torch.equal(a[start:start+1048576].cpu(), b[start:start+1048576].cpu()):
+            if not torch.equal(a[start : start + 1048576].cpu(), b[start : start + 1048576].cpu()):
                 return False
         return True
 
     for handle, primary, shared in original_parameters:
         flat = handle.flat_param
-        if (handle._training_state != HandleTrainingState.IDLE or
-                handle._skipped_use_sharded_views or
-                hasattr(flat, "_post_backward_hook_state") or
-                hasattr(flat, "_post_backward_hook_handle") or
-                getattr(flat, "_post_backward_called", False)):
+        if (
+            handle._training_state != HandleTrainingState.IDLE
+            or handle._skipped_use_sharded_views
+            or hasattr(flat, "_post_backward_hook_state")
+            or hasattr(flat, "_post_backward_hook_handle")
+            or getattr(flat, "_post_backward_called", False)
+        ):
             raise RuntimeError("registration restore requires finalized backward state")
         views = tuple(handle._get_unflat_views())
         if len(primary) != len(views) or len(shared) != len(flat._shared_params):
@@ -177,7 +225,9 @@ def _restore_completed_no_shard_registration(model, original_parameters):
             name, module, _ = info
             current = getattr(module, name, None)
             total += 1
-            is_registered = module._parameters.get(name) is current and isinstance(current, torch.nn.Parameter)
+            is_registered = module._parameters.get(name) is current and isinstance(
+                current, torch.nn.Parameter
+            )
             missing += int(not is_registered)
             displaced = flat._params[index] is not original or current is not original
             if original.requires_grad and displaced:
@@ -185,15 +235,25 @@ def _restore_completed_no_shard_registration(model, original_parameters):
             if original.grad is not None:
                 raise RuntimeError("registration restore requires completed official zero_grad")
             if not exact_values(current, view):
-                raise RuntimeError("current parameter differs from flat storage; refusing registration restore: " + flat._fqns[index])
+                raise RuntimeError(
+                    "current parameter differs from flat storage; refusing registration restore: "
+                    + flat._fqns[index]
+                )
             if not original.requires_grad and not exact_values(original, view):
-                raise RuntimeError("frozen original parameter changed; refusing registration restore: " + flat._fqns[index])
+                raise RuntimeError(
+                    "frozen original parameter changed; refusing registration restore: "
+                    + flat._fqns[index]
+                )
             if displaced and isinstance(flat._params[index], torch.nn.Parameter):
-                raise RuntimeError("an original Parameter was replaced; unsupported external mutation")
+                raise RuntimeError(
+                    "an original Parameter was replaced; unsupported external mutation"
+                )
             replaced += int(displaced)
         for original, info in zip(shared, flat._shared_param_infos):
             name, module, _, primary_name, primary_module, _ = info
-            if original.grad is not None or not exact_values(getattr(module, name, None), getattr(primary_module, primary_name)):
+            if original.grad is not None or not exact_values(
+                getattr(module, name, None), getattr(primary_module, primary_name)
+            ):
                 raise RuntimeError("shared parameter registration or values changed")
         restored.append((handle, primary, shared))
     # All guards have passed; use original identities and official view logic.
@@ -206,22 +266,32 @@ def _restore_completed_no_shard_registration(model, original_parameters):
     for handle, primary, shared in restored:
         for original, info in zip(primary, handle.flat_param._param_infos):
             name, module, _ = info
-            if module._parameters.get(name) is not original or getattr(module, name) is not original:
+            if (
+                module._parameters.get(name) is not original
+                or getattr(module, name) is not original
+            ):
                 raise RuntimeError("official FSDP registration restore was incomplete")
             registered += 1
         for original, info in zip(shared, handle.flat_param._shared_param_infos):
             name, module, _, primary_name, primary_module, _ = info
-            if (module._parameters.get(name) is not original or getattr(module, name) is not original or
-                    not exact_values(original, getattr(primary_module, primary_name))):
+            if (
+                module._parameters.get(name) is not original
+                or getattr(module, name) is not original
+                or not exact_values(original, getattr(primary_module, primary_name))
+            ):
                 raise RuntimeError("official shared parameter registration restore was incomplete")
             shared_registered += 1
-    return {"profile": "completed_no_shard_original_parameter_registration",
-            "parameter_count": total, "unregistered_before": missing,
-            "frozen_forward_tensor_substitutions": replaced,
-            "registered_after": registered, "shared_registered_after": shared_registered,
-            "all_current_values_verified_against_flat": True,
-            "original_parameter_identities_preserved": True,
-            "trainable_parameter_identities_changed": False}
+    return {
+        "profile": "completed_no_shard_original_parameter_registration",
+        "parameter_count": total,
+        "unregistered_before": missing,
+        "frozen_forward_tensor_substitutions": replaced,
+        "registered_after": registered,
+        "shared_registered_after": shared_registered,
+        "all_current_values_verified_against_flat": True,
+        "original_parameter_identities_preserved": True,
+        "trainable_parameter_identities_changed": False,
+    }
 
 
 def release_completed_inference_views(model):
@@ -250,15 +320,23 @@ def release_completed_inference_views(model):
     if not torch.__version__.split("+", 1)[0].startswith("2.8."):
         raise RuntimeError("saved inference-view cleanup is pinned to PyTorch 2.8")
     if not torch.is_inference_mode_enabled() or torch.is_grad_enabled() or model.training:
-        raise RuntimeError("saved-view cleanup requires an explicit completed inference context in eval mode")
+        raise RuntimeError(
+            "saved-view cleanup requires an explicit completed inference context in eval mode"
+        )
     states = [module for module in model.modules() if isinstance(module, FSDP)]
-    if any(module.training_state != TrainingState.IDLE or
-           getattr(module, "_post_backward_callback_queued", False) for module in states):
+    if any(
+        module.training_state != TrainingState.IDLE
+        or getattr(module, "_post_backward_callback_queued", False)
+        for module in states
+    ):
         raise RuntimeError("cannot release views while FSDP forward/backward is active")
     handles = model._all_handles
-    if any(handle._training_state != HandleTrainingState.IDLE or
-           handle.flat_param.grad is not None or
-           getattr(handle, "_skipped_use_sharded_views", False) for handle in handles):
+    if any(
+        handle._training_state != HandleTrainingState.IDLE
+        or handle.flat_param.grad is not None
+        or getattr(handle, "_skipped_use_sharded_views", False)
+        for handle in handles
+    ):
         raise RuntimeError("cannot release views with pending gradient/reshard state")
 
     def inspect_views():
@@ -279,9 +357,12 @@ def release_completed_inference_views(model):
                     cuda_count += 1
                     storage = value.untyped_storage()
                     cuda_storages[(value.device.index, storage.data_ptr())] = storage.nbytes()
-        return {"saved_views": count, "saved_cuda_views": cuda_count,
-                "saved_views_requires_grad": requiring_grad,
-                "saved_cuda_storage_bytes": sum(cuda_storages.values())}
+        return {
+            "saved_views": count,
+            "saved_cuda_views": cuda_count,
+            "saved_views_requires_grad": requiring_grad,
+            "saved_cuda_storage_bytes": sum(cuda_storages.values()),
+        }
 
     # Finish validation before changing any list. The inspection frame returns
     # only scalar metadata, so it cannot itself retain the CUDA views we release.
@@ -298,10 +379,15 @@ def release_completed_inference_views(model):
     after = inspect_views()
     if after["saved_views"] or any(p.device.type != "cpu" for p in model.parameters()):
         raise RuntimeError("completed inference views or actor parameters remain on CUDA")
-    return {"profile": "torch2_8_no_shard_completed_inference_view_release", "before": before,
-            "after": after, "cuda_allocated_before": allocated_before,
-            "cuda_allocated_after": torch.cuda.memory_allocated(),
-            "actor_parameters_on_cpu": True, "pending_training_graph_cleared": False}
+    return {
+        "profile": "torch2_8_no_shard_completed_inference_view_release",
+        "before": before,
+        "after": after,
+        "cuda_allocated_before": allocated_before,
+        "cuda_allocated_after": torch.cuda.memory_allocated(),
+        "actor_parameters_on_cpu": True,
+        "pending_training_graph_cleared": False,
+    }
 
 
 def release_completed_update_views(model, optimizer, *, previous_optimizer_step):
@@ -324,23 +410,36 @@ def release_completed_update_views(model, optimizer, *, previous_optimizer_step)
         raise RuntimeError("completed-update view cleanup is pinned to PyTorch 2.8")
     if type(previous_optimizer_step) is not int or previous_optimizer_step < 0:
         raise ValueError("previous_optimizer_step must be the recorded pre-update integer")
-    steps = [int(value["step"].item() if torch.is_tensor(value["step"]) else value["step"])
-             for value in optimizer.state.values() if "step" in value]
+    steps = [
+        int(value["step"].item() if torch.is_tensor(value["step"]) else value["step"])
+        for value in optimizer.state.values()
+        if "step" in value
+    ]
     if not steps or set(steps) != {previous_optimizer_step + 1}:
-        raise RuntimeError("completed-update cleanup requires one actual consistent optimizer increment")
+        raise RuntimeError(
+            "completed-update cleanup requires one actual consistent optimizer increment"
+        )
     states = [module for module in model.modules() if isinstance(module, FSDP)]
-    if any(module.training_state != TrainingState.IDLE or
-           getattr(module, "_post_backward_callback_queued", False) for module in states):
+    if any(
+        module.training_state != TrainingState.IDLE
+        or getattr(module, "_post_backward_callback_queued", False)
+        for module in states
+    ):
         raise RuntimeError("completed-update cleanup cannot run during FSDP forward/backward")
     handles = model._all_handles
-    if any(handle._training_state != HandleTrainingState.IDLE or
-           handle._skipped_use_sharded_views or
-           hasattr(handle.flat_param, "_post_backward_hook_state") or
-           hasattr(handle.flat_param, "_post_backward_hook_handle") or
-           getattr(handle.flat_param, "_post_backward_called", False) for handle in handles):
+    if any(
+        handle._training_state != HandleTrainingState.IDLE
+        or handle._skipped_use_sharded_views
+        or hasattr(handle.flat_param, "_post_backward_hook_state")
+        or hasattr(handle.flat_param, "_post_backward_hook_handle")
+        or getattr(handle.flat_param, "_post_backward_called", False)
+        for handle in handles
+    ):
         raise RuntimeError("completed-update cleanup requires finalized backward hooks and views")
     if any(parameter.grad is not None for parameter in model.parameters()):
-        raise RuntimeError("completed-update cleanup requires official zero_grad on all original parameters")
+        raise RuntimeError(
+            "completed-update cleanup requires official zero_grad on all original parameters"
+        )
 
     def view_counts():
         count = cuda_count = graph_count = 0
@@ -360,9 +459,12 @@ def release_completed_update_views(model, optimizer, *, previous_optimizer_step)
                     cuda_count += 1
                     storage = value.untyped_storage()
                     storages[(value.device.index, storage.data_ptr())] = storage.nbytes()
-        return {"saved_views": count, "saved_cuda_views": cuda_count,
-                "completed_backward_gradfn_views": graph_count,
-                "saved_cuda_storage_bytes": sum(storages.values())}
+        return {
+            "saved_views": count,
+            "saved_cuda_views": cuda_count,
+            "completed_backward_gradfn_views": graph_count,
+            "saved_cuda_storage_bytes": sum(storages.values()),
+        }
 
     before = view_counts()
     torch.cuda.synchronize()
@@ -385,20 +487,34 @@ def release_completed_update_views(model, optimizer, *, previous_optimizer_step)
     for handle in handles:
         for original, info in zip(handle.flat_param._params, handle.flat_param._param_infos):
             name, module, _ = info
-            if (not isinstance(original, torch.nn.Parameter) or
-                    module._parameters.get(name) is not original or
-                    getattr(module, name) is not original or original.device.type != "cpu"):
-                raise RuntimeError("completed update contains an unregistered or non-CPU FSDP parameter")
+            if (
+                not isinstance(original, torch.nn.Parameter)
+                or module._parameters.get(name) is not original
+                or getattr(module, name) is not original
+                or original.device.type != "cpu"
+            ):
+                raise RuntimeError(
+                    "completed update contains an unregistered or non-CPU FSDP parameter"
+                )
             registered_count += 1
-    if after["saved_views"] or any(parameter.device.type != "cpu" for parameter in model.parameters()):
+    if after["saved_views"] or any(
+        parameter.device.type != "cpu" for parameter in model.parameters()
+    ):
         raise RuntimeError("completed update views or actor parameters remain on CUDA")
-    return {"profile": "torch2_8_no_shard_completed_optimizer_view_release",
-            "previous_optimizer_step": previous_optimizer_step, "optimizer_step": steps[0],
-            "before": before, "after": after, "cuda_allocated_before": allocated_before,
-            "cuda_allocated_after": torch.cuda.memory_allocated(),
-            "registered_fsdp_parameter_count": registered_count,
-            "official_zero_grad_verified": True, "official_backward_finalization_verified": True,
-            "actor_parameters_on_cpu": True, "pending_training_graph_cleared": False}
+    return {
+        "profile": "torch2_8_no_shard_completed_optimizer_view_release",
+        "previous_optimizer_step": previous_optimizer_step,
+        "optimizer_step": steps[0],
+        "before": before,
+        "after": after,
+        "cuda_allocated_before": allocated_before,
+        "cuda_allocated_after": torch.cuda.memory_allocated(),
+        "registered_fsdp_parameter_count": registered_count,
+        "official_zero_grad_verified": True,
+        "official_backward_finalization_verified": True,
+        "actor_parameters_on_cpu": True,
+        "pending_training_graph_cleared": False,
+    }
 
 
 def configure_optional_flash_attention():
@@ -425,8 +541,10 @@ def configure_optional_flash_attention():
             failure = {"type": type(error).__name__, "message": str(error)[:1000]}
     disabled = failure is not None
     if disabled:
+
         def unavailable():
             return False
+
         # Include already-captured references in Transformers/verl modules.
         # This change exists only in this dedicated Python worker process.
         for name, module in tuple(sys.modules.items()):
@@ -473,28 +591,50 @@ def native_qwen_forward_scope(config):
     Official FSDP wrapping, optimizer construction and rollout are unaffected.
     """
     import verl.workers.fsdp_workers as workers
+
     model_config = config.model
-    if (config.actor.get("ulysses_sequence_parallel_size", 1) != 1
-            or model_config.get("use_remove_padding", True)
-            or model_config.get("use_fused_kernels", False)
-            or model_config.get("override_config", {}).get("attn_implementation") != "flash_attention_2"):
-        raise ValueError("native CoView Qwen replay requires padded flash_attention_2, SP=1 and no fused kernels")
+    if (
+        config.actor.get("ulysses_sequence_parallel_size", 1) != 1
+        or model_config.get("use_remove_padding", True)
+        or model_config.get("use_fused_kernels", False)
+        or model_config.get("override_config", {}).get("attn_implementation") != "flash_attention_2"
+    ):
+        raise ValueError(
+            "native CoView Qwen replay requires padded flash_attention_2, SP=1 and no fused kernels"
+        )
     original = workers.apply_monkey_patch
     events = []
 
-    def keep_native(model, ulysses_sp_size=1, use_remove_padding=True,
-                    use_fused_kernels=False, fused_kernels_backend=None):
-        if (model.config.model_type != "qwen2_5_vl" or ulysses_sp_size != 1
-                or use_remove_padding or use_fused_kernels):
+    def keep_native(
+        model,
+        ulysses_sp_size=1,
+        use_remove_padding=True,
+        use_fused_kernels=False,
+        fused_kernels_backend=None,
+    ):
+        if (
+            model.config.model_type != "qwen2_5_vl"
+            or ulysses_sp_size != 1
+            or use_remove_padding
+            or use_fused_kernels
+        ):
             raise ValueError("unsupported model or attention route in native CoView construction")
         targets = (model, getattr(model, "model", None))
-        if any(target is None or not type(target).forward.__module__.startswith("transformers.")
-               for target in targets):
-            raise RuntimeError("Qwen forward was already replaced before CoView native construction")
-        events.append({"model_type": model.config.model_type,
-            "native_forward_modules": [type(target).forward.__module__ for target in targets],
-            "position_ids": "native_HF_automatic_mrope",
-            "upstream_ulysses_fused_forward_patch_applied": False})
+        if any(
+            target is None or not type(target).forward.__module__.startswith("transformers.")
+            for target in targets
+        ):
+            raise RuntimeError(
+                "Qwen forward was already replaced before CoView native construction"
+            )
+        events.append(
+            {
+                "model_type": model.config.model_type,
+                "native_forward_modules": [type(target).forward.__module__ for target in targets],
+                "position_ids": "native_HF_automatic_mrope",
+                "upstream_ulysses_fused_forward_patch_applied": False,
+            }
+        )
 
     workers.apply_monkey_patch = keep_native
     try:
@@ -528,8 +668,11 @@ def cpu_no_shard_checkpoint_scope(model):
 
     _require_single_rank_no_shard(model)
     original_context = manager.get_fsdp_state_ctx
-    evidence = {"profile": "torch_2_8_fsdp1_no_shard_actual_cpu_checkpoint",
-                "contexts": [], "clone_failures": []}
+    evidence = {
+        "profile": "torch_2_8_fsdp1_no_shard_actual_cpu_checkpoint",
+        "contexts": [],
+        "clone_failures": [],
+    }
 
     @contextmanager
     def state_context(target, state_type, state_cfg, optim_cfg):
@@ -541,8 +684,12 @@ def cpu_no_shard_checkpoint_scope(model):
         if len(devices) != 1 or not devices <= {"cpu", "cuda"}:
             raise RuntimeError("checkpoint model has unexpected mixed parameter devices")
         restore_cuda = devices == {"cuda"}
-        row = {"requested_state_type": str(state_type), "actual_state_type": "FULL_STATE_DICT",
-               "parameter_device_before": next(iter(devices)), "parameter_device_during": "cpu"}
+        row = {
+            "requested_state_type": str(state_type),
+            "actual_state_type": "FULL_STATE_DICT",
+            "parameter_device_before": next(iter(devices)),
+            "parameter_device_during": "cpu",
+        }
         evidence["contexts"].append(row)
         # Unlike only setting offload_to_cpu=True, this updates the real flat
         # parameters and their use_orig_params views before PyTorch's clone.
@@ -559,14 +706,18 @@ def cpu_no_shard_checkpoint_scope(model):
                     state[name] = value.detach().cpu()
                     tensors += 1
             row["export_tensor_count"] = tensors
-            row["export_all_tensors_cpu"] = all(not torch.is_tensor(x) or x.device.type == "cpu"
-                                                 for x in state.values())
+            row["export_all_tensors_cpu"] = all(
+                not torch.is_tensor(x) or x.device.type == "cpu" for x in state.values()
+            )
 
         hook = model.register_state_dict_post_hook(keep_export_on_cpu)
         try:
-            with original_context(model, StateDictType.FULL_STATE_DICT,
-                    FullStateDictConfig(offload_to_cpu=True, rank0_only=False),
-                    FullOptimStateDictConfig(offload_to_cpu=True, rank0_only=False)):
+            with original_context(
+                model,
+                StateDictType.FULL_STATE_DICT,
+                FullStateDictConfig(offload_to_cpu=True, rank0_only=False),
+                FullOptimStateDictConfig(offload_to_cpu=True, rank0_only=False),
+            ):
                 yield
         finally:
             hook.remove()
@@ -576,7 +727,7 @@ def cpu_no_shard_checkpoint_scope(model):
 
     manager.get_fsdp_state_ctx = state_context
     try:
-        with fail_on_clone_warnings(evidence['clone_failures']):
+        with fail_on_clone_warnings(evidence["clone_failures"]):
             yield evidence
     finally:
         manager.get_fsdp_state_ctx = original_context
@@ -600,22 +751,31 @@ def cpu_no_shard_lora_collection_scope(model):
 
     _require_single_rank_no_shard(model)
     original = workers.collect_lora_params
-    evidence = {'profile': 'single_rank_no_shard_cpu_peft_collector',
-                'collections': [], 'clone_failures': []}
+    evidence = {
+        "profile": "single_rank_no_shard_cpu_peft_collector",
+        "collections": [],
+        "clone_failures": [],
+    }
 
     def collect(module, layered_summon, base_sync_done):
         if module is not model:
             return original(module, layered_summon, base_sync_done)
         if layered_summon:
-            raise ValueError('this CPU collection scope requires the declared sleep2/nonlayered route')
+            raise ValueError(
+                "this CPU collection scope requires the declared sleep2/nonlayered route"
+            )
         offload_fsdp_model_to_cpu(model)
-        if any(p.device.type != 'cpu' for p in model.parameters()):
-            raise RuntimeError('official parameter offload did not expose complete CPU views')
+        if any(p.device.type != "cpu" for p in model.parameters()):
+            raise RuntimeError("official parameter offload did not expose complete CPU views")
         peft_model = model._fsdp_wrapped_module
-        if not hasattr(peft_model, 'peft_config'):
-            raise ValueError('the official collector requires the actual PEFT actor')
-        buffer_devices = [(child, name, value.device) for child in model.modules()
-                          for name, value in child._buffers.items() if value is not None]
+        if not hasattr(peft_model, "peft_config"):
+            raise ValueError("the official collector requires the actual PEFT actor")
+        buffer_devices = [
+            (child, name, value.device)
+            for child in model.modules()
+            for name, value in child._buffers.items()
+            if value is not None
+        ]
         try:
             params = original(peft_model, layered_summon=False, base_sync_done=base_sync_done)
         finally:
@@ -626,24 +786,34 @@ def cpu_no_shard_lora_collection_scope(model):
                 value = child._buffers[name]
                 if value.device != device:
                     child._buffers[name] = value.to(device)
-        if not params or any(not torch.is_tensor(p) or p.device.type != 'cpu' for p in params.values()):
-            raise RuntimeError('upstream PEFT collector must return nonempty CPU tensors')
-        if any(p.device.type != 'cpu' for p in model.parameters()):
-            raise RuntimeError('upstream CPU collection unexpectedly moved the actor')
-        evidence['collections'].append({'base_sync_done': bool(base_sync_done),
-            'tensor_count': len(params), 'tensor_elements': sum(p.numel() for p in params.values()),
-            'all_export_tensors_cpu': True, 'actor_remains_on_cpu': True,
-            'original_buffer_devices_restored': all(child._buffers[name].device == device
-                for child, name, device in buffer_devices),
-            'official_collector_branch': 'unwrapped_peft_complete_no_shard_views'})
+        if not params or any(
+            not torch.is_tensor(p) or p.device.type != "cpu" for p in params.values()
+        ):
+            raise RuntimeError("upstream PEFT collector must return nonempty CPU tensors")
+        if any(p.device.type != "cpu" for p in model.parameters()):
+            raise RuntimeError("upstream CPU collection unexpectedly moved the actor")
+        evidence["collections"].append(
+            {
+                "base_sync_done": bool(base_sync_done),
+                "tensor_count": len(params),
+                "tensor_elements": sum(p.numel() for p in params.values()),
+                "all_export_tensors_cpu": True,
+                "actor_remains_on_cpu": True,
+                "original_buffer_devices_restored": all(
+                    child._buffers[name].device == device for child, name, device in buffer_devices
+                ),
+                "official_collector_branch": "unwrapped_peft_complete_no_shard_views",
+            }
+        )
         return params
 
     workers.collect_lora_params = collect
     try:
-        with fail_on_clone_warnings(evidence['clone_failures']):
+        with fail_on_clone_warnings(evidence["clone_failures"]):
             yield evidence
     finally:
         workers.collect_lora_params = original
+
 
 def install_processor_profile():
     compatibility = configure_optional_flash_attention()
@@ -653,7 +823,7 @@ def install_processor_profile():
     import verl.workers.fsdp_workers
 
     def processor_factory(path, **kwargs):
-        return make_processor(path, image_max_pixels=1920*1080).wrapped
+        return make_processor(path, image_max_pixels=1920 * 1080).wrapped
 
     # Three upstream factory references have already been imported by the time
     # worker/model config is constructed. No installed source files are changed.

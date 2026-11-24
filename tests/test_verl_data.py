@@ -1,4 +1,5 @@
 """CPU tests for frozen data scope and model-facing prompt privacy."""
+
 import copy
 import json
 from pathlib import Path
@@ -9,8 +10,13 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from coview_verl.data import (planner_payload, prepare_dataset_bundle,
-                              read_canonical_manifest, validate_schedule, _SnapshotRows)
+from coview_verl.data import (
+    planner_payload,
+    prepare_dataset_bundle,
+    read_canonical_manifest,
+    validate_schedule,
+    _SnapshotRows,
+)
 
 
 class CoViewDataTests(unittest.TestCase):
@@ -18,8 +24,10 @@ class CoViewDataTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
-        self.rows = {split: [self.row(split, index) for index in range(count)]
-                     for split, count in {"train": 2, "val": 1, "test": 1}.items()}
+        self.rows = {
+            split: [self.row(split, index) for index in range(count)]
+            for split, count in {"train": 2, "val": 1, "test": 1}.items()
+        }
         self.paths = {}
         for split, rows in self.rows.items():
             self.paths[split] = self.root / (split + ".jsonl")
@@ -32,22 +40,46 @@ class CoViewDataTests(unittest.TestCase):
         remote = self.root / (prefix + "-remote.png")
         Image.new("RGB", (64, 64), (20 + index, 40, 80)).save(local)
         Image.new("RGB", (64, 64), (80, 40 + index, 20)).save(remote)
-        return {"episode_id": prefix, "question": "Which object has a rounded top?",
-            "local_image": str(local), "collaborators": [{"id": "UAV3",
-                "description": "Public view: a road beside a loading platform.", "image": str(remote)}],
-            "options": {"A": "PRIVATE_OPTION_SENTINEL", "B": "Another answer"}, "answer": "B",
-            "source_group": prefix + "-group", "split": split,
-            "annotations": {"local_view_id": "UAV2", "needs_collaboration": 1,
-                            "private_note": "PRIVATE_ANNOTATION_SENTINEL"}}
+        return {
+            "episode_id": prefix,
+            "question": "Which object has a rounded top?",
+            "local_image": str(local),
+            "collaborators": [
+                {
+                    "id": "UAV3",
+                    "description": "Public view: a road beside a loading platform.",
+                    "image": str(remote),
+                }
+            ],
+            "options": {"A": "PRIVATE_OPTION_SENTINEL", "B": "Another answer"},
+            "answer": "B",
+            "source_group": prefix + "-group",
+            "split": split,
+            "annotations": {
+                "local_view_id": "UAV2",
+                "needs_collaboration": 1,
+                "private_note": "PRIVATE_ANNOTATION_SENTINEL",
+            },
+        }
 
     def prepare(self, **kwargs):
-        return prepare_dataset_bundle(self.paths, self.schedule, self.root / "prepared",
-            expected_counts={"train": 2, "val": 1, "test": 1}, expected_train_visits=4, **kwargs)
+        return prepare_dataset_bundle(
+            self.paths,
+            self.schedule,
+            self.root / "prepared",
+            expected_counts={"train": 2, "val": 1, "test": 1},
+            expected_train_visits=4,
+            **kwargs,
+        )
 
     def test_schedule_retains_repeats_but_rejects_heldout_or_missing_train(self):
-        self.assertEqual(validate_schedule(self.rows["train"], self.schedule, expected_visits=4), self.schedule)
-        for malformed in ([self.schedule[0]] * 4,
-                          [self.schedule[0], self.schedule[1], "val-0", "train-0"]):
+        self.assertEqual(
+            validate_schedule(self.rows["train"], self.schedule, expected_visits=4), self.schedule
+        )
+        for malformed in (
+            [self.schedule[0]] * 4,
+            [self.schedule[0], self.schedule[1], "val-0", "train-0"],
+        ):
             with self.assertRaises(ValueError):
                 validate_schedule(self.rows["train"], malformed, expected_visits=4)
         with self.assertRaises(ValueError):
@@ -89,16 +121,26 @@ class CoViewDataTests(unittest.TestCase):
         original = copy.deepcopy(row)
         messages, sheet, preview = planner_payload(row)
         self.assertEqual(row, original)
-        images = [part["image"] for message in messages if isinstance(message["content"], list)
-                  for part in message["content"] if part.get("type") == "image"]
+        images = [
+            part["image"]
+            for message in messages
+            if isinstance(message["content"], list)
+            for part in message["content"]
+            if part.get("type") == "image"
+        ]
         self.assertEqual(len(images), 1)
         self.assertTrue(np.array_equal(np.asarray(images[0]), np.asarray(sheet)))
         self.assertEqual(preview["candidate_count"], 16)
-        user_text = "\n".join(part["text"] for part in messages[1]["content"] if part.get("type") == "text")
+        user_text = "\n".join(
+            part["text"] for part in messages[1]["content"] if part.get("type") == "text"
+        )
         payload = json.loads(user_text.split("CURRENT_EPISODE_DATA_JSON:\n", 1)[1])
         self.assertEqual(set(payload), {"question", "local_view_id", "collaborators"})
         self.assertEqual(payload["local_view_id"], "UAV2")
-        self.assertEqual(payload["collaborators"], [{"id": "UAV3", "description": row["collaborators"][0]["description"]}])
+        self.assertEqual(
+            payload["collaborators"],
+            [{"id": "UAV3", "description": row["collaborators"][0]["description"]}],
+        )
         self.assertNotIn("PRIVATE_OPTION_SENTINEL", user_text)
         self.assertNotIn("PRIVATE_ANNOTATION_SENTINEL", user_text)
         self.assertNotIn("needs_collaboration", user_text)
@@ -131,9 +173,16 @@ class CoViewDataTests(unittest.TestCase):
         self.assertEqual(canonical.size, (1920, 1088))
         menu = multi_local.candidate_menu()
         expected_sheet, expected_preview = multi_local.candidate_contact_sheet(canonical, menu)
-        expected_messages = multi_local.planner_messages(episode, canonical, menu,
-            candidate_sheet=expected_sheet, local_view_id=identity_record(episode)["local_view_id"])
-        with patch("collab_vlm.research_plan.evidence.load_image", wraps=load_image) as shared_loader:
+        expected_messages = multi_local.planner_messages(
+            episode,
+            canonical,
+            menu,
+            candidate_sheet=expected_sheet,
+            local_view_id=identity_record(episode)["local_view_id"],
+        )
+        with patch(
+            "collab_vlm.research_plan.evidence.load_image", wraps=load_image
+        ) as shared_loader:
             messages, sheet, preview = planner_payload(row)
         shared_loader.assert_called_once_with(str(path))
         np.testing.assert_array_equal(np.asarray(sheet), np.asarray(expected_sheet))
@@ -141,8 +190,13 @@ class CoViewDataTests(unittest.TestCase):
         self.assertTrue(all(tile["clean_crop_size"] == [480, 272] for tile in preview["tiles"]))
         self.assertEqual(messages[0], expected_messages[0])
         self.assertEqual(messages[1]["content"][1], expected_messages[1]["content"][1])
-        images = [part for message in messages if isinstance(message["content"], list)
-                  for part in message["content"] if part["type"] == "image"]
+        images = [
+            part
+            for message in messages
+            if isinstance(message["content"], list)
+            for part in message["content"]
+            if part["type"] == "image"
+        ]
         self.assertEqual(len(images), 1)
         self.assertIs(images[0]["image"], sheet)
 

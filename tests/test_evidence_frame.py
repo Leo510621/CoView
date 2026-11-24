@@ -1,12 +1,21 @@
 """CPU tests for the 1920x1088 letterbox frame and its unchanged 4x4 tile geometry."""
+
 import unittest
 
 import numpy as np
 from PIL import Image
 
 from collab_vlm.research_plan import evidence, multi_local
-from collab_vlm.research_plan.evidence import (BLOCK_HEIGHT, BLOCK_WIDTH, FRAME_SHAPE, LETTERBOX_FILL,
-                                               BlockPacket, EvidenceError, cell_slice, load_image)
+from collab_vlm.research_plan.evidence import (
+    BLOCK_HEIGHT,
+    BLOCK_WIDTH,
+    FRAME_SHAPE,
+    LETTERBOX_FILL,
+    BlockPacket,
+    EvidenceError,
+    cell_slice,
+    load_image,
+)
 
 
 def gradient(width, height):
@@ -27,7 +36,9 @@ class EvidenceFrameTests(unittest.TestCase):
         frame = load_image(source)
         self.assertEqual(frame.shape, FRAME_SHAPE)
         np.testing.assert_array_equal(frame[4:1084], source)
-        self.assertTrue(np.all(frame[:4] == LETTERBOX_FILL) and np.all(frame[1084:] == LETTERBOX_FILL))
+        self.assertTrue(
+            np.all(frame[:4] == LETTERBOX_FILL) and np.all(frame[1084:] == LETTERBOX_FILL)
+        )
 
     def test_every_source_keeps_its_aspect_ratio(self):
         for width, height in ((1280, 720), (800, 450), (1600, 900), (100, 100), (47, 73)):
@@ -46,8 +57,12 @@ class EvidenceFrameTests(unittest.TestCase):
         self.assertEqual(menu["T06"], {"x": 4, "y": 4, "w": 4, "h": 4})
         crops = [multi_local.crop_cells(frame, menu[key]) for key in menu]
         self.assertEqual({crop.shape for crop in crops}, {(272, 480, 3)})
-        np.testing.assert_array_equal(np.concatenate([np.concatenate(crops[row * 4:row * 4 + 4], axis=1)
-                                                      for row in range(4)], axis=0), frame)
+        np.testing.assert_array_equal(
+            np.concatenate(
+                [np.concatenate(crops[row * 4 : row * 4 + 4], axis=1) for row in range(4)], axis=0
+            ),
+            frame,
+        )
         self.assertEqual((BLOCK_WIDTH, BLOCK_HEIGHT), (120, 68))
         self.assertEqual(frame[cell_slice(255)].shape, (68, 120, 3))
 
@@ -65,6 +80,7 @@ class EvidenceFrameTests(unittest.TestCase):
 
     def test_selector_whole_image_views_keep_the_former_pixel_area(self):
         from api_pipeline.multi_region_helper import SELECTOR_VIEW_MAX_PIXELS, _selector_view
+
         frame = load_image(gradient(1920, 1080))
         view = _selector_view(frame)
         self.assertLessEqual(view.shape[0] * view.shape[1], SELECTOR_VIEW_MAX_PIXELS)

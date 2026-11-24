@@ -5,6 +5,7 @@ never by a directory name or latest_checkpointed_iteration.txt, so a checkpoint
 whose save was interrupted is skipped. Only the resume fields change; the
 provenance ledger then refuses the launch if anything else differs.
 """
+
 import argparse
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ import time
 def resume_stage(run_root, base_config="verl-config.yaml"):
     from omegaconf import OmegaConf
     from coview_verl.campaign import latest_complete_checkpoint
+
     root = Path(run_root).resolve()
     base = OmegaConf.load(root / base_config)
     if Path(base.actor_rollout_ref.coview.output_root).resolve() != root:
@@ -27,8 +29,13 @@ def resume_stage(run_root, base_config="verl-config.yaml"):
     stage.trainer.resume_from_path = str(checkpoint)
     path = root / f"resume-from-step-{step:06d}-{time.time_ns()}.yaml"
     OmegaConf.save(stage, path, resolve=True)
-    return {"config": str(path), "checkpoint": str(checkpoint), "global_step": step,
-            "next_step": step + 1, "total_training_steps": target}
+    return {
+        "config": str(path),
+        "checkpoint": str(checkpoint),
+        "global_step": step,
+        "next_step": step + 1,
+        "total_training_steps": target,
+    }
 
 
 def main(argv=None):

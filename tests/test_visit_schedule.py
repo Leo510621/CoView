@@ -1,6 +1,10 @@
 """CPU tests for the full-set level schedule: exact passes, warm-up, seeded mix."""
+
 from collections import Counter
 import json
+import os
+
+import pytest
 from pathlib import Path
 import unittest
 
@@ -9,16 +13,19 @@ from coview_verl.schedule import build_schedule, question_level, schedule_report
 
 PASSES = {0: 2, 1: 3, 2: 2, 3: 4}
 COUNTS = {0: 6, 1: 4, 2: 4, 3: 1}
-BUNDLE = Path(__file__).resolve().parents[3] / "data-v3-curriculum"
 
 
 def fixture_rows():
     rows = []
     for level, count in COUNTS.items():
         for index in range(count):
-            rows.append({"episode_id": f"L{level}-{index}",
-                         "collaborators": [{"id": f"UAV{v}"} for v in range(max(1, level))],
-                         "annotations": {"needs_collaboration": level > 0}})
+            rows.append(
+                {
+                    "episode_id": f"L{level}-{index}",
+                    "collaborators": [{"id": f"UAV{v}"} for v in range(max(1, level))],
+                    "annotations": {"needs_collaboration": level > 0},
+                }
+            )
     return rows
 
 
@@ -29,8 +36,14 @@ class VisitScheduleTests(unittest.TestCase):
         return build_schedule(fixture_rows(), **options)
 
     def report(self, schedule):
-        return schedule_report(fixture_rows(), schedule, passes=PASSES, per_step=4,
-                               warmup_steps=2, expected_level_counts=COUNTS)
+        return schedule_report(
+            fixture_rows(),
+            schedule,
+            passes=PASSES,
+            per_step=4,
+            warmup_steps=2,
+            expected_level_counts=COUNTS,
+        )
 
     def test_level_comes_from_necessity_then_candidate_views(self):
         levels = Counter(question_level(row) for row in fixture_rows())
@@ -53,8 +66,10 @@ class VisitScheduleTests(unittest.TestCase):
         self.assertEqual(self.build(), self.build())
         self.assertNotEqual(self.build()[8:], self.build(seed=8)[8:])
         shuffled = list(reversed(fixture_rows()))
-        self.assertEqual(build_schedule(shuffled, passes=PASSES, per_step=4, warmup_steps=2, seed=7),
-                         self.build())
+        self.assertEqual(
+            build_schedule(shuffled, passes=PASSES, per_step=4, warmup_steps=2, seed=7),
+            self.build(),
+        )
 
     def test_report_rejects_a_wrong_count_or_a_collaboration_warmup(self):
         schedule = self.build()
@@ -68,15 +83,18 @@ class VisitScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build(warmup_steps=4)
 
-    @unittest.skipUnless((BUNDLE / "train-schedule.json").is_file(), "full bundle not on this host")
+    @pytest.mark.integration(bundle=True)
     def test_published_full_bundle_matches_the_declared_protocol(self):
         from coview_verl.data import read_canonical_manifest
-        rows = read_canonical_manifest(BUNDLE / "train.jsonl")
-        schedule = json.loads((BUNDLE / "train-schedule.json").read_text())
+
+        bundle = Path(os.environ["COVIEW_DATA_BUNDLE"]).expanduser().resolve()
+        rows = read_canonical_manifest(bundle / "train.jsonl")
+        schedule = json.loads((bundle / "train-schedule.json").read_text())
         report = schedule_report(rows, schedule)
         self.assertTrue(report["valid"], report)
-        self.assertEqual((report["unique_questions"], report["total_visits"], report["steps"]),
-                         (1408, 4320, 270))
+        self.assertEqual(
+            (report["unique_questions"], report["total_visits"], report["steps"]), (1408, 4320, 270)
+        )
         self.assertEqual(report["visits_by_level"], {"0": 1440, "1": 1272, "2": 1512, "3": 96})
         self.assertEqual(report["warmup_visits"], 800)
         self.assertEqual(min(report["first_step_by_level"][level] for level in "123"), 51)

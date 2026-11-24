@@ -8,6 +8,7 @@ entries are used, in their original order, and that retained shape is validated.
 Only native selected pixels, merged in their original spatial arrangement,
 enter the fresh answer conversation. Unselected positions remain blank.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,16 +18,21 @@ from itertools import combinations
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .evidence import FRAME_HEIGHT, FRAME_WIDTH
 from .newflow import BUDGET_BLOCKS, crop_cells
 
-FIELDS = ("local_observation", "local_evidence", "missing_information",
-          "collaborator", "request", "budget")
+FIELDS = (
+    "local_observation",
+    "local_evidence",
+    "missing_information",
+    "collaborator",
+    "request",
+    "budget",
+)
 PROTOCOL_VERSION = "tiles_v6_merged_local_tagged_answer"
 GRID = 16
 TILES_PER_SIDE = 4
 TILE_EDGE = GRID // TILES_PER_SIDE
-TILE_CELLS = TILE_EDGE ** 2
+TILE_CELLS = TILE_EDGE**2
 MAX_LOCAL_CELLS = 128
 MAX_LOCAL_TILES = MAX_LOCAL_CELLS // TILE_CELLS
 PLANNER_INPUT_LAYOUT = "equal_tile_sheet_only"
@@ -62,15 +68,25 @@ PLANNER_EXAMPLES = [
 
 
 def overlap(a: dict, b: dict) -> bool:
-    return (a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"]
-            and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"])
+    return (
+        a["x"] < b["x"] + b["w"]
+        and b["x"] < a["x"] + a["w"]
+        and a["y"] < b["y"] + b["h"]
+        and b["y"] < a["y"] + a["h"]
+    )
 
 
 def candidate_menu() -> dict[str, dict[str, int]]:
     """Fixed equal tiles, row-major; geometry uses no scene, question or label."""
-    return {f"T{index + 1:02d}": {"x": index % TILES_PER_SIDE * TILE_EDGE,
-            "y": index // TILES_PER_SIDE * TILE_EDGE, "w": TILE_EDGE, "h": TILE_EDGE}
-            for index in range(TILES_PER_SIDE ** 2)}
+    return {
+        f"T{index + 1:02d}": {
+            "x": index % TILES_PER_SIDE * TILE_EDGE,
+            "y": index // TILES_PER_SIDE * TILE_EDGE,
+            "w": TILE_EDGE,
+            "h": TILE_EDGE,
+        }
+        for index in range(TILES_PER_SIDE**2)
+    }
 
 
 def _validate_menu(menu):
@@ -85,9 +101,13 @@ def _connected(indices) -> bool:
     frontier = [remaining.pop()]
     while frontier:
         index = frontier.pop()
-        neighbours = {other for other in remaining
+        neighbours = {
+            other
+            for other in remaining
             if abs(index % TILES_PER_SIDE - other % TILES_PER_SIDE)
-             + abs(index // TILES_PER_SIDE - other // TILES_PER_SIDE) == 1}
+            + abs(index // TILES_PER_SIDE - other // TILES_PER_SIDE)
+            == 1
+        }
         remaining.difference_update(neighbours)
         frontier.extend(neighbours)
     return not remaining
@@ -112,10 +132,12 @@ def _translation_offsets(indices) -> tuple[tuple[int, int], ...]:
 @lru_cache(maxsize=1)
 def _allowed_local_id_sequences() -> tuple[tuple[str, ...], ...]:
     ids = tuple(candidate_menu())
-    return tuple(tuple(ids[i] for i in selected)
-                 for count in range(1, MAX_LOCAL_TILES + 1)
-                 for selected in combinations(range(len(ids)), count)
-                 if _connected(selected) and _translation_offsets(selected))
+    return tuple(
+        tuple(ids[i] for i in selected)
+        for count in range(1, MAX_LOCAL_TILES + 1)
+        for selected in combinations(range(len(ids)), count)
+        if _connected(selected) and _translation_offsets(selected)
+    )
 
 
 def allowed_local_id_sequences(menu=None) -> tuple[tuple[str, ...], ...]:
@@ -134,52 +156,26 @@ def local_donor_translations(local_ids, menu=None) -> dict[str, dict]:
     menu = candidate_menu() if menu is None else menu
     _validate_menu(menu)
     ids = tuple(local_ids)
-    if (not ids or any(not isinstance(key, str) or key not in menu for key in ids)
-            or ids != tuple(sorted(set(ids))) or len(ids) > MAX_LOCAL_TILES):
+    if (
+        not ids
+        or any(not isinstance(key, str) or key not in menu for key in ids)
+        or ids != tuple(sorted(set(ids)))
+        or len(ids) > MAX_LOCAL_TILES
+    ):
         return {}
     indices = tuple(int(key[1:]) - 1 for key in ids)
     if not _connected(indices):
         return {}
-    return {f"D{index:02d}": {"offset_cells": [dx, dy],
-            "assignment": {key: {**menu[key], "x": menu[key]["x"] + dx,
-                                  "y": menu[key]["y"] + dy} for key in ids}}
-            for index, (dx, dy) in enumerate(_translation_offsets(indices))}
-
-
-def menu_description() -> dict:
-    return {"scheme": PROTOCOL_VERSION, "grid": GRID,
-            "source_frame": "established %dx%d aspect-preserving letterbox of the whole source; "
-                            "selected crops are never resized" % (FRAME_WIDTH, FRAME_HEIGHT),
-            "tiles_per_side": TILES_PER_SIDE, "tile_edge_cells": TILE_EDGE,
-            "tile_cells": TILE_CELLS, "menu_size": TILES_PER_SIDE ** 2,
-            "maximum_local_tiles": MAX_LOCAL_TILES, "maximum_local_cells": MAX_LOCAL_CELLS,
-            "allowed_local_set_count": len(allowed_local_id_sequences()),
-            "connectivity": "one 4-neighbour edge-connected set",
-            "donor_geometry": "disjoint translation of the entire selected shape; tile-aligned",
-            "selection_inputs": "fixed grid geometry only; no image, question, answer, gold or reward",
-            "canonical_order": "ascending tile IDs",
-            "post_hoc_adjustment": "keep first eight local_evidence entries only; no reordering or geometry repair",
-            "remote_budget_cells": list(BUDGET_BLOCKS.values()),
-            "remote_budget_independent_of_local_area": True}
-
-
-def planner_schema(collaborator_ids, menu) -> dict:
-    """Hard-eight generation grammar with connected, donor-feasible array enum.
-
-    The parser's first-eight fallback does not enlarge generation support.
-    """
-    prose = {"type": "string", "minLength": 1}
-    return {"type": "object", "additionalProperties": False, "required": list(FIELDS),
-            "properties": {
-                "local_observation": dict(prose),
-                "local_evidence": {"type": "array", "minItems": 1, "maxItems": MAX_LOCAL_TILES,
-                                   "uniqueItems": True,
-                                   "items": {"type": "string", "enum": sorted(menu)},
-                                   "enum": [list(ids) for ids in allowed_local_id_sequences(menu)]},
-                "missing_information": dict(prose),
-                "collaborator": {"type": "string", "enum": list(collaborator_ids) + ["NONE"]},
-                "request": dict(prose),
-                "budget": {"type": "string", "enum": list(BUDGET_BLOCKS) + ["0"]}}}
+    return {
+        f"D{index:02d}": {
+            "offset_cells": [dx, dy],
+            "assignment": {
+                key: {**menu[key], "x": menu[key]["x"] + dx, "y": menu[key]["y"] + dy}
+                for key in ids
+            },
+        }
+        for index, (dx, dy) in enumerate(_translation_offsets(indices))
+    }
 
 
 def candidate_contact_sheet(local_image, menu) -> tuple[Image.Image, dict]:
@@ -188,8 +184,9 @@ def candidate_contact_sheet(local_image, menu) -> tuple[Image.Image, dict]:
     The full source and committed answer crops are not modified. Resizing here
     is solely for the planner's candidate preview, preserving the aspect ratio.
     """
-    source = np.asarray(local_image.convert("RGB") if isinstance(local_image, Image.Image)
-                        else local_image)
+    source = np.asarray(
+        local_image.convert("RGB") if isinstance(local_image, Image.Image) else local_image
+    )
     columns, preview_edge, padding, heading = 4, 192, 8, 28
     tile_width = preview_edge + 2 * padding
     tile_height = preview_edge + 2 * padding + heading
@@ -210,29 +207,49 @@ def candidate_contact_sheet(local_image, menu) -> tuple[Image.Image, dict]:
         left = tile_x + padding + (preview_edge - size[0]) // 2
         top = tile_y + heading + padding + (preview_edge - size[1]) // 2
         sheet.paste(preview, (left, top))
-        tiles.append({"candidate_id": candidate_id, "source_box_cells": dict(box),
-                      "clean_crop_size": list(crop.size), "preview_size": list(size),
-                      "preview_box_pixels": [left, top, left + size[0], top + size[1]],
-                      "label_box_pixels": [tile_x, tile_y, tile_x + tile_width, tile_y + heading]})
-    return sheet, {"layout": PLANNER_INPUT_LAYOUT, "candidate_count": len(tiles),
-                   "sheet_size": list(sheet.size), "columns": columns, "rows": rows,
-                   "preview_only": True, "preview_aspect_ratio_preserved": True,
-                   "labels_outside_source_pixels": True, "tiles": tiles}
+        tiles.append(
+            {
+                "candidate_id": candidate_id,
+                "source_box_cells": dict(box),
+                "clean_crop_size": list(crop.size),
+                "preview_size": list(size),
+                "preview_box_pixels": [left, top, left + size[0], top + size[1]],
+                "label_box_pixels": [tile_x, tile_y, tile_x + tile_width, tile_y + heading],
+            }
+        )
+    return sheet, {
+        "layout": PLANNER_INPUT_LAYOUT,
+        "candidate_count": len(tiles),
+        "sheet_size": list(sheet.size),
+        "columns": columns,
+        "rows": rows,
+        "preview_only": True,
+        "preview_aspect_ratio_preserved": True,
+        "labels_outside_source_pixels": True,
+        "tiles": tiles,
+    }
 
 
-def planner_messages(episode, local_image, menu, *, candidate_sheet=None,
-                     local_view_id=None) -> list[dict]:
+def planner_messages(
+    episode, local_image, menu, *, candidate_sheet=None, local_view_id=None
+) -> list[dict]:
     """One labelled tile image, supplied view descriptions and two JSON examples."""
     if candidate_sheet is None:
         candidate_sheet, _ = candidate_contact_sheet(local_image, menu)
     if local_view_id is None:
         from .view_identity import local_view_id as resolve_identity
+
         local_view_id = resolve_identity(episode)
     examples = "\n\n".join(
-        "Example %d — %s\nQuestion: %s\nOutput: %s" %
-        (i + 1, "collaboration" if i == 0 else "local only", ex["question"],
-         json.dumps(ex["output"], ensure_ascii=True, separators=(",", ":")))
-        for i, ex in enumerate(PLANNER_EXAMPLES))
+        "Example %d — %s\nQuestion: %s\nOutput: %s"
+        % (
+            i + 1,
+            "collaboration" if i == 0 else "local only",
+            ex["question"],
+            json.dumps(ex["output"], ensure_ascii=True, separators=(",", ":")),
+        )
+        for i, ex in enumerate(PLANNER_EXAMPLES)
+    )
     system = (
         "You are an expert in visual reasoning and multi-UAV collaboration.\n"
         "Select evidence relevant to the question, identify what information is "
@@ -255,19 +272,36 @@ def planner_messages(episode, local_image, menu, *, candidate_sheet=None,
         "and identifying landmark; use NONE for local-only answering.\n"
         "budget: remote image fraction, chosen from 1/8, 1/4, 3/8 or 1/2; use 0 for NONE. "
         "Local selection size is independent of this fraction.\n"
-        "If the local pixels suffice, set missing_information=\"None\", collaborator=\"NONE\", "
-        "request=\"NONE\" and budget=\"0\"; otherwise describe the missing evidence and "
+        'If the local pixels suffice, set missing_information="None", collaborator="NONE", '
+        'request="NONE" and budget="0"; otherwise describe the missing evidence and '
         "request it from an available other view.\n\n"
-        "Illustrative format examples:\n" + examples)
-    return [{"role": "system", "content": system},
-            {"role": "user", "content": [
+        "Illustrative format examples:\n" + examples
+    )
+    return [
+        {"role": "system", "content": system},
+        {
+            "role": "user",
+            "content": [
                 {"type": "image", "image": candidate_sheet},
-                {"type": "text", "text": "CURRENT_EPISODE_DATA_JSON:\n" + json.dumps(
-                    {"question": episode.question,
-                     "local_view_id": local_view_id,
-                     "collaborators": [{"id": view.id, "description": view.description}
-                                       for view in episode.collaborators]},
-                    ensure_ascii=False, separators=(",", ":"))}]}]
+                {
+                    "type": "text",
+                    "text": "CURRENT_EPISODE_DATA_JSON:\n"
+                    + json.dumps(
+                        {
+                            "question": episode.question,
+                            "local_view_id": local_view_id,
+                            "collaborators": [
+                                {"id": view.id, "description": view.description}
+                                for view in episode.collaborators
+                            ],
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
+                },
+            ],
+        },
+    ]
 
 
 def _unique_object(pairs):
@@ -344,7 +378,7 @@ def parse_contract(raw: str, collaborator_ids, menu) -> tuple[dict, list[str]]:
             errors.append("local_evidence IDs must be in ascending canonical order")
         if not _connected(tuple(int(key[1:]) - 1 for key in local_ids)):
             errors.append("selected local tiles must form one edge-connected shape")
-        if any(overlap(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:]):
+        if any(overlap(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1 :]):
             errors.append("selected local regions must not overlap")
         if sum(box["w"] * box["h"] for box in boxes) > MAX_LOCAL_CELLS:
             errors.append("selected local regions exceed 128 total cells")
@@ -373,7 +407,8 @@ ANSWER_FORMAT_SHOT = (
     "Format example (unrelated to your evidence):\n"
     "Question: Is the cabinet door open? A. Yes B. No\n"
     "<think>The door sits flush in its frame, with no visible opening.</think>"
-    "<answer>B</answer>")
+    "<answer>B</answer>"
+)
 
 
 def compose_local_evidence(local_crops, local_boxes=None) -> Image.Image:
@@ -406,12 +441,22 @@ def compose_local_evidence(local_crops, local_boxes=None) -> Image.Image:
         raise ValueError("local tile geometry count differs from supplied crops")
     points = []
     for box in local_boxes:
-        if any(not isinstance(box.get(key), int) or isinstance(box.get(key), bool)
-               for key in ("x", "y", "w", "h")):
+        if any(
+            not isinstance(box.get(key), int) or isinstance(box.get(key), bool)
+            for key in ("x", "y", "w", "h")
+        ):
             raise ValueError("local tile geometry requires integer x, y, w and h")
         x, y, w, h = (box[key] for key in ("x", "y", "w", "h"))
-        if (w != TILE_EDGE or h != TILE_EDGE or x % TILE_EDGE or y % TILE_EDGE
-                or x < 0 or y < 0 or x + w > GRID or y + h > GRID):
+        if (
+            w != TILE_EDGE
+            or h != TILE_EDGE
+            or x % TILE_EDGE
+            or y % TILE_EDGE
+            or x < 0
+            or y < 0
+            or x + w > GRID
+            or y + h > GRID
+        ):
             raise ValueError("local boxes must be aligned equal tiles inside the source grid")
         points.append((x // TILE_EDGE, y // TILE_EDGE))
     if len(set(points)) != len(points):
@@ -426,18 +471,21 @@ def compose_local_evidence(local_crops, local_boxes=None) -> Image.Image:
     merged = np.zeros((rows * tile_height, columns * tile_width, 3), dtype=np.uint8)
     for (x, y), array in zip(points, pixels):
         px, py = (x - left) * tile_width, (y - top) * tile_height
-        merged[py:py + tile_height, px:px + tile_width] = array
+        merged[py : py + tile_height, px : px + tile_width] = array
     return Image.fromarray(merged)
 
 
-def _evidence_content(episode, local_crops, remote_crop, local_view_id, remote_view_id,
-                      *, local_boxes=None):
+def _evidence_content(
+    episode, local_crops, remote_crop, local_view_id, remote_view_id, *, local_boxes=None
+):
     """The shared evidence block: identical pixels and text for answer and score."""
     merged = compose_local_evidence(local_crops, local_boxes)
     content = [{"type": "image", "image": merged}]
-    descriptions = ["Image 1: merged local evidence, view %s. "
-                    "Selected tiles retain their original spatial arrangement; "
-                    "blank unselected positions contain no evidence." % local_view_id]
+    descriptions = [
+        "Image 1: merged local evidence, view %s. "
+        "Selected tiles retain their original spatial arrangement; "
+        "blank unselected positions contain no evidence." % local_view_id
+    ]
     if remote_crop is not None:
         content.append({"type": "image", "image": remote_crop})
         descriptions.append("Image 2: collaborator evidence crop, view %s." % remote_view_id)
@@ -445,26 +493,29 @@ def _evidence_content(episode, local_crops, remote_crop, local_view_id, remote_v
     return content, "\n".join(descriptions), options
 
 
-def answer_messages(episode, local_crops, remote_crop, local_view_id, remote_view_id,
-                    *, local_boxes=None) -> list[dict]:
+def answer_messages(
+    episode, local_crops, remote_crop, local_view_id, remote_view_id, *, local_boxes=None
+) -> list[dict]:
     """Fresh evidence-only context, identical text across replacement conditions."""
     content, descriptions, options = _evidence_content(
-        episode, local_crops, remote_crop, local_view_id, remote_view_id, local_boxes=local_boxes)
+        episode, local_crops, remote_crop, local_view_id, remote_view_id, local_boxes=local_boxes
+    )
     content = list(content)
-    content.append({"type": "text", "text": descriptions +
-                    "\n\nQuestion: %s\n\nOptions:\n%s" % (episode.question, options)})
-    return [{"role": "system", "content":
-             "You are an expert in visual reasoning and multi-UAV collaboration.\n"
-             "Use only the supplied evidence crops to answer the question.\n"
-             "In <think>, briefly summarize the relevant visible evidence in one or two sentences.\n"
-             "In <answer>, return exactly one of the provided option labels.\n"
-             "Return only these two elements, in this order:\n"
-             "<think>...</think>\n<answer>...</answer>\n\n" + ANSWER_FORMAT_SHOT},
-            {"role": "user", "content": content}]
-
-
-def score_messages(episode, local_crops, remote_crop, local_view_id, remote_view_id,
-                   *, local_boxes=None) -> list[dict]:
-    """Compatibility alias: there is exactly one evidence-answer prompt."""
-    return answer_messages(episode, local_crops, remote_crop, local_view_id, remote_view_id,
-                           local_boxes=local_boxes)
+    content.append(
+        {
+            "type": "text",
+            "text": descriptions + "\n\nQuestion: %s\n\nOptions:\n%s" % (episode.question, options),
+        }
+    )
+    return [
+        {
+            "role": "system",
+            "content": "You are an expert in visual reasoning and multi-UAV collaboration.\n"
+            "Use only the supplied evidence crops to answer the question.\n"
+            "In <think>, briefly summarize the relevant visible evidence in one or two sentences.\n"
+            "In <answer>, return exactly one of the provided option labels.\n"
+            "Return only these two elements, in this order:\n"
+            "<think>...</think>\n<answer>...</answer>\n\n" + ANSWER_FORMAT_SHOT,
+        },
+        {"role": "user", "content": content},
+    ]

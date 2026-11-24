@@ -3,6 +3,7 @@
 These cases exercise readiness/transaction boundaries only. They are not the
 required real-dataset integration or a replacement for its semantic inspection.
 """
+
 from __future__ import annotations
 
 import json
@@ -11,7 +12,10 @@ import tempfile
 import unittest
 
 from api_pipeline.working_dataset import (
-    DatasetIntegrationError, audit_working_dataset, integrate_dataset, record_blocker,
+    DatasetIntegrationError,
+    audit_working_dataset,
+    integrate_dataset,
+    record_blocker,
 )
 
 
@@ -30,17 +34,28 @@ class DatasetAdversarialTests(unittest.TestCase):
             remote = self.source / f"synthetic-remote-{index}.jpg"
             local.write_bytes(b"synthetic manifest-only local " + bytes([index]))
             remote.write_bytes(b"synthetic manifest-only remote " + bytes([index]))
-            self.rows.append({"episode_id": f"synthetic-{index}", "question": "Synthetic question?",
-                "local_image": str(local),
-                "collaborators": [{"id": "remote", "description": "Synthetic coverage.", "image": str(remote)}],
-                "options": {"A": "First", "B": "Second"}, "answer": "A",
-                "source_group": f"synthetic-group-{index}", "split": split,
-                "annotations": {"needs_collaboration": index % 2}})
+            self.rows.append(
+                {
+                    "episode_id": f"synthetic-{index}",
+                    "question": "Synthetic question?",
+                    "local_image": str(local),
+                    "collaborators": [
+                        {"id": "remote", "description": "Synthetic coverage.", "image": str(remote)}
+                    ],
+                    "options": {"A": "First", "B": "Second"},
+                    "answer": "A",
+                    "source_group": f"synthetic-group-{index}",
+                    "split": split,
+                    "annotations": {"needs_collaboration": index % 2},
+                }
+            )
         self.manifest = self.source / "episodes.jsonl"
         self.save()
 
     def save(self):
-        self.manifest.write_text("".join(json.dumps(row) + "\n" for row in self.rows), encoding="utf-8")
+        self.manifest.write_text(
+            "".join(json.dumps(row) + "\n" for row in self.rows), encoding="utf-8"
+        )
 
     def integrate(self):
         return integrate_dataset(self.source, self.working, expected_counts=self.expected)
@@ -74,39 +89,65 @@ class DatasetAdversarialTests(unittest.TestCase):
         try:
             result = self.integrate()
         except (DatasetIntegrationError, ValueError):
-            self.assertFalse((self.working / "integration-receipt.json").exists(),
-                             "failed cleanup published a misleading PASS marker")
+            self.assertFalse(
+                (self.working / "integration-receipt.json").exists(),
+                "failed cleanup published a misleading PASS marker",
+            )
         else:
             self.assertEqual(result["status"], "PASS")
-            self.assertFalse(blocker.exists(), "successful integration retained stale failure status")
+            self.assertFalse(
+                blocker.exists(), "successful integration retained stale failure status"
+            )
 
     def test_explicit_source_revalidation_can_restore_owned_blocked_working_copy(self):
         self.integrate()
-        record_blocker(self.source, self.working, DatasetIntegrationError("synthetic later preparation failure"))
+        record_blocker(
+            self.source,
+            self.working,
+            DatasetIntegrationError("synthetic later preparation failure"),
+        )
         with self.assertRaisesRegex(DatasetIntegrationError, "blocked"):
             audit_working_dataset(self.working, expected_counts=self.expected)
         result = self.integrate()
         self.assertTrue(result["reused"])
         self.assertFalse((self.working / "integration-blocked.json").exists())
-        self.assertEqual(audit_working_dataset(self.working, expected_counts=self.expected,
-                                              expected_source=self.source)["status"], "PASS")
+        self.assertEqual(
+            audit_working_dataset(
+                self.working, expected_counts=self.expected, expected_source=self.source
+            )["status"],
+            "PASS",
+        )
 
     def test_audit_binds_the_requested_immutable_source(self):
         self.integrate()
         with self.assertRaisesRegex(DatasetIntegrationError, "different immutable source"):
-            audit_working_dataset(self.working, expected_counts=self.expected,
-                                  expected_source=self.root / "another source")
+            audit_working_dataset(
+                self.working,
+                expected_counts=self.expected,
+                expected_source=self.root / "another source",
+            )
 
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(DatasetAdversarialTests)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    destination = Path(__file__).resolve().parents[1] / "runs/phase1-local-checks/dataset-adversarial-tests.json"
-    record = {"status": "PASS" if result.wasSuccessful() else "FAIL", "scope": "synthetic metadata transaction boundaries only",
-              "tests_run": result.testsRun, "failures": len(result.failures), "errors": len(result.errors),
-              "failure_tests": [case.id() for case, _ in result.failures],
-              "model_calls": 0, "API_calls": 0, "optimizer_steps": 0,
-              "real_dataset_integrated": False, "source_hashes_computed": False}
+    destination = (
+        Path(__file__).resolve().parents[1]
+        / "runs/phase1-local-checks/dataset-adversarial-tests.json"
+    )
+    record = {
+        "status": "PASS" if result.wasSuccessful() else "FAIL",
+        "scope": "synthetic metadata transaction boundaries only",
+        "tests_run": result.testsRun,
+        "failures": len(result.failures),
+        "errors": len(result.errors),
+        "failure_tests": [case.id() for case, _ in result.failures],
+        "model_calls": 0,
+        "API_calls": 0,
+        "optimizer_steps": 0,
+        "real_dataset_integrated": False,
+        "source_hashes_computed": False,
+    }
     if destination.is_file():
         previous = json.loads(destination.read_text(encoding="utf-8"))
         if previous.get("status") == "FAIL":

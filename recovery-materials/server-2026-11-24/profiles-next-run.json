@@ -1,0 +1,39 @@
+{
+  "_note": "Large-batch profile for the next run. Batch numbers follow published practice: dsl-debug 512 prompts x 8 rollouts, consumer-GPU GRPO 128 prompts x G=2.",
+  "data": {
+    "bundle": "datasets/coview-visual-20261109-v3",
+    "train_manifest": "train-main.jsonl",
+    "schedule": "train-valmix-schedule.json",
+    "val": "val.jsonl"
+  },
+  "selector": {
+    "mode": "local",
+    "model": "qwen32b",
+    "base_url": "http://127.0.0.1:8001/v1",
+    "max_concurrency": 24,
+    "reasoning_max_tokens": null
+  },
+  "training": {
+    "questions_per_update": 16,
+    "rollout_n": 8,
+    "group_size": 8,
+    "ppo_mini_batch_size": 8,
+    "trajectories_per_step": 128,
+    "n_gpus_per_node": 2,
+    "gpu_memory_utilization": 0.85,
+    "max_num_batched_tokens": 16384,
+    "save_freq": 5,
+    "collaboration_range_floor": 0.0125
+  },
+  "reward": {
+    "collaboration": 0.5,
+    "format": 0.1,
+    "communication": 0.05,
+    "contrast_metric": "signed_linear",
+    "partner_gated": true
+  },
+  "_dependencies": [
+    "local selector must fit one GPU (<=24GB) or both GPUs are taken and training cannot run",
+    "trajectory-level concurrency is required: 128 trajectories x ~30s serial would be ~1h/step"
+  ]
+}

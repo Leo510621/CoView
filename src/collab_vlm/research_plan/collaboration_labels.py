@@ -1,4 +1,5 @@
 """Private explicit necessity labels used by reward calculation, never prompts."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -40,7 +41,9 @@ def unique_official_partner(episode):
         return None
     labels = episode.annotations.get("candidate_labels")
     if labels is not None:
-        if not isinstance(labels, (list, tuple)) or any(not isinstance(row, Mapping) for row in labels):
+        if not isinstance(labels, (list, tuple)) or any(
+            not isinstance(row, Mapping) for row in labels
+        ):
             return None
         if [row.get("id") for row in labels if row.get("is_official") is True] != [partner]:
             return None
@@ -50,10 +53,16 @@ def unique_official_partner(episode):
 def require_collaboration_labels(episodes):
     """Check selected reward-bearing samples before model or helper work."""
     labels = {episode.episode_id: episode_needs_collaboration(episode) for episode in episodes}
-    return {"reward_gate_policy": GATE_POLICY, "label_field": "annotations." + LABEL_FIELD,
-            "labeled_episodes": len(labels), "needs_collaboration_count": sum(labels.values()),
-            "does_not_need_collaboration_count": len(labels) - sum(labels.values()),
-            "labels": labels, "labels_visible_to_model": False, "semantic_necessity_verified": False}
+    return {
+        "reward_gate_policy": GATE_POLICY,
+        "label_field": "annotations." + LABEL_FIELD,
+        "labeled_episodes": len(labels),
+        "needs_collaboration_count": sum(labels.values()),
+        "does_not_need_collaboration_count": len(labels) - sum(labels.values()),
+        "labels": labels,
+        "labels_visible_to_model": False,
+        "semantic_necessity_verified": False,
+    }
 
 
 def _unique(pairs):
@@ -89,8 +98,11 @@ def apply_collaboration_labels(episodes, path):
         labels = dict(value)
     elif isinstance(value, list):
         for row in value:
-            if (not isinstance(row, Mapping) or not {"episode_id", LABEL_FIELD} <= set(row)
-                    or set(row) - {"episode_id", LABEL_FIELD, "question"}):
+            if (
+                not isinstance(row, Mapping)
+                or not {"episode_id", LABEL_FIELD} <= set(row)
+                or set(row) - {"episode_id", LABEL_FIELD, "question"}
+            ):
                 raise ValueError("human-label rows require episode_id and needs_collaboration")
             identity = row["episode_id"]
             if not isinstance(identity, str) or not identity.strip() or identity in labels:
@@ -100,12 +112,19 @@ def apply_collaboration_labels(episodes, path):
                 questions[identity] = row["question"]
     else:
         raise ValueError("human-label file must be an episode-ID mapping or row list")
-    if not labels or any(not isinstance(identity, str) or not identity.strip() for identity in labels):
+    if not labels or any(
+        not isinstance(identity, str) or not identity.strip() for identity in labels
+    ):
         raise ValueError("human-label file must contain nonempty episode IDs")
     by_id = {episode.episode_id: episode for episode in episodes}
     if set(labels) - set(by_id):
-        raise ValueError("human-label file contains unknown episode IDs: " + ", ".join(sorted(set(labels) - set(by_id))))
-    normalized = {identity: normalize_needs_collaboration(label) for identity, label in labels.items()}
+        raise ValueError(
+            "human-label file contains unknown episode IDs: "
+            + ", ".join(sorted(set(labels) - set(by_id)))
+        )
+    normalized = {
+        identity: normalize_needs_collaboration(label) for identity, label in labels.items()
+    }
     for identity, question in questions.items():
         if question != by_id[identity].question:
             raise ValueError("human-label question does not match episode " + identity)
@@ -118,7 +137,9 @@ def apply_collaboration_labels(episodes, path):
             continue
         label = normalized[episode.episode_id]
         if LABEL_FIELD in episode.annotations and episode_needs_collaboration(episode) != label:
-            raise ValueError("conflicting embedded and sidecar human labels for " + episode.episode_id)
+            raise ValueError(
+                "conflicting embedded and sidecar human labels for " + episode.episode_id
+            )
         annotations = dict(episode.annotations)
         annotations.update({LABEL_FIELD: label, "collaboration_label_file": str(path)})
         result.append(replace(episode, annotations=annotations))

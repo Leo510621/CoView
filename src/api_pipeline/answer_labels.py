@@ -19,6 +19,7 @@ Extra closed think blocks can leave a unique top-level answer reliable while
 making the whole reply format-invalid. No language or length cap is applied
 to the summary.
 """
+
 from collections.abc import Mapping
 import re
 
@@ -58,13 +59,22 @@ def _structure(raw):
 
 
 def parse_answer(raw, options):
-    if (not isinstance(options, Mapping) or not options
-            or any(not isinstance(k, str) or not k or not isinstance(v, str)
-                   for k, v in options.items())):
+    if (
+        not isinstance(options, Mapping)
+        or not options
+        or any(
+            not isinstance(k, str) or not k or not isinstance(v, str) for k, v in options.items()
+        )
+    ):
         raise ValueError("options must map available string labels to option text")
-    reading = {"selected_label": None, "format_violations": 1,
-               "strict_format_valid": False, "extraction_rule": "non_string_output",
-               "think_present": False, "answer_tag_count": 0}
+    reading = {
+        "selected_label": None,
+        "format_violations": 1,
+        "strict_format_valid": False,
+        "extraction_rule": "non_string_output",
+        "think_present": False,
+        "answer_tag_count": 0,
+    }
     if not isinstance(raw, str):
         return reading
 
@@ -74,7 +84,7 @@ def parse_answer(raw, options):
 
     body = None
     if well_formed and len(answers) == 1:
-        body = raw[answers[0][0]:answers[0][1]].strip()
+        body = raw[answers[0][0] : answers[0][1]].strip()
 
     # Strict: exactly one think and one top-level answer, in that order, with
     # only whitespace outside, a nonempty summary and a supplied label.
@@ -83,17 +93,23 @@ def parse_answer(raw, options):
         shape = _TAG.sub("\x00", raw)
         pieces = shape.split("\x00")
         # <think> S </think> <answer> L </answer> -> 5 pieces, outer ones blank.
-        strict = (len(pieces) == 5 and not pieces[0].strip() and not pieces[2].strip()
-                  and not pieces[4].strip() and bool(pieces[1].strip())
-                  and [m.group(0).lower().replace(" ", "") for m in _TAG.finditer(raw)]
-                  == ["<think>", "</think>", "<answer>", "</answer>"])
+        strict = (
+            len(pieces) == 5
+            and not pieces[0].strip()
+            and not pieces[2].strip()
+            and not pieces[4].strip()
+            and bool(pieces[1].strip())
+            and [m.group(0).lower().replace(" ", "") for m in _TAG.finditer(raw)]
+            == ["<think>", "</think>", "<answer>", "</answer>"]
+        )
     reading["strict_format_valid"] = strict
     reading["format_violations"] = 0 if strict else 1
 
     if body is not None and body in options:
         reading["selected_label"] = body
-        reading["extraction_rule"] = ("strict_two_tag" if strict
-                                      else "reliable_answer_with_format_violation")
+        reading["extraction_rule"] = (
+            "strict_two_tag" if strict else "reliable_answer_with_format_violation"
+        )
         return reading
     if not well_formed:
         reading["extraction_rule"] = "nested_crossing_or_unclosed_tags"

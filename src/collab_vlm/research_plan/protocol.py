@@ -46,15 +46,6 @@ def _text(value: Any, name: str) -> str:
     return value
 
 
-def _unique_object(pairs: Iterable[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON field: {key}")
-        result[key] = value
-    return result
-
-
 def _reject_constant(value: str) -> None:
     raise ValueError(f"non-finite JSON value: {value}")
 
@@ -63,9 +54,7 @@ def _freeze_json(value: Any) -> Any:
     if isinstance(value, Mapping):
         if any(type(key) is not str for key in value):
             raise ValueError("annotation object keys must be strings")
-        return MappingProxyType(
-            {key: _freeze_json(child) for key, child in value.items()}
-        )
+        return MappingProxyType({key: _freeze_json(child) for key, child in value.items()})
     if isinstance(value, (list, tuple)):
         return tuple(_freeze_json(child) for child in value)
     if value is None or type(value) in (str, bool, int):
@@ -83,7 +72,7 @@ def _plain_json(value: Any) -> Any:
     return value
 
 
-MAX_REGION_SIDE = GRID // 2   # keeps a disjoint same-shape donor always placeable
+MAX_REGION_SIDE = GRID // 2  # keeps a disjoint same-shape donor always placeable
 
 
 @dataclass(frozen=True)
@@ -121,8 +110,11 @@ class GridRegion:
         # inside this set, so a schema-following policy is never rejected; a
         # tall region is accepted too whenever it is narrow enough.
         if self.w > MAX_REGION_SIDE and self.h > MAX_REGION_SIDE:
-            raise ValueError("local_evidence must have width or height of at most "
-                             + str(MAX_REGION_SIDE) + " cells so a same-size donor fits")
+            raise ValueError(
+                "local_evidence must have width or height of at most "
+                + str(MAX_REGION_SIDE)
+                + " cells so a same-size donor fits"
+            )
         if not 0 <= self.x <= GRID - 1 or not 0 <= self.y <= GRID - 1:
             raise ValueError("local_evidence x and y must each be between 0 and " + str(GRID - 1))
         # No post-hoc movement or resizing. A box that is out of bounds, or
@@ -131,10 +123,15 @@ class GridRegion:
         # and then reported back as the policy's own action.
         if self.x + self.w > GRID or self.y + self.h > GRID:
             raise ValueError("local_evidence runs outside the 16x16 grid")
-        if not ((self.x >= self.w) or (GRID - self.x - self.w >= self.w)
-                or (self.y >= self.h) or (GRID - self.y - self.h >= self.h)):
-            raise ValueError("local_evidence leaves no same-size "
-                             "non-overlapping donor at this position")
+        if not (
+            (self.x >= self.w)
+            or (GRID - self.x - self.w >= self.w)
+            or (self.y >= self.h)
+            or (GRID - self.y - self.h >= self.h)
+        ):
+            raise ValueError(
+                "local_evidence leaves no same-size non-overlapping donor at this position"
+            )
         if not self.requested:
             object.__setattr__(self, "requested", (self.x, self.y, self.w, self.h))
 
@@ -151,21 +148,24 @@ class GridRegion:
         return {name: getattr(self, name) for name in REGION_FIELDS}
 
     @property
-    def slid_to_fit(self) -> bool:
-        return tuple(self.requested) != (self.x, self.y, self.w, self.h)
-
-    @property
     def blocks(self) -> int:
         return self.w * self.h
 
     @property
     def cells(self) -> tuple[int, ...]:
-        return tuple(row * GRID + column for row in range(self.y, self.y + self.h)
-                     for column in range(self.x, self.x + self.w))
+        return tuple(
+            row * GRID + column
+            for row in range(self.y, self.y + self.h)
+            for column in range(self.x, self.x + self.w)
+        )
 
     def disjoint(self, other: GridRegion) -> bool:
-        return (self.x + self.w <= other.x or other.x + other.w <= self.x
-                or self.y + self.h <= other.y or other.y + other.h <= self.y)
+        return (
+            self.x + self.w <= other.x
+            or other.x + other.w <= self.x
+            or self.y + self.h <= other.y
+            or other.y + other.h <= self.y
+        )
 
 
 class ContractValidationError(ValueError):
@@ -173,15 +173,20 @@ class ContractValidationError(ValueError):
 
     def __init__(self, violations: Iterable[str]):
         self.violations = tuple(violations)
-        if not self.violations or any(type(value) is not str or not value for value in self.violations):
+        if not self.violations or any(
+            type(value) is not str or not value for value in self.violations
+        ):
             raise ValueError("contract violations must be nonempty error messages")
         self.count = len(self.violations)
         super().__init__("; ".join(self.violations))
 
 
 def _contract_violations(
-    value: Mapping[str, Any], collaborator_ids: Sequence[str] | None = None,
-    *, fields: Sequence[str] = CONTRACT_FIELDS, kind: str = "contract",
+    value: Mapping[str, Any],
+    collaborator_ids: Sequence[str] | None = None,
+    *,
+    fields: Sequence[str] = CONTRACT_FIELDS,
+    kind: str = "contract",
 ) -> list[str]:
     """Count missing/extra fields and invalid present fields independently.
 
@@ -190,8 +195,9 @@ def _contract_violations(
     fields, so intentionally omitted descriptions/budgets are never missing.
     """
     errors = ["missing " + kind + " field: " + name for name in fields if name not in value]
-    errors.extend("unexpected " + kind + " field: " + name
-                  for name in sorted(set(value) - set(fields)))
+    errors.extend(
+        "unexpected " + kind + " field: " + name for name in sorted(set(value) - set(fields))
+    )
     for name in fields:
         if name not in value:
             continue
@@ -208,7 +214,11 @@ def _contract_violations(
             continue
         if name == "budget" and value[name] not in BUDGET_BLOCKS:
             errors.append("budget must be one of 1/8, 1/4, 3/8, 1/2")
-        if name == "collaborator" and collaborator_ids is not None and value[name] not in collaborator_ids:
+        if (
+            name == "collaborator"
+            and collaborator_ids is not None
+            and value[name] not in collaborator_ids
+        ):
             errors.append("contract selects an unavailable collaborator")
     return errors
 
@@ -233,8 +243,12 @@ def _read_contract_object(text: str, kind: str) -> tuple[dict[str, Any], list[st
         return number
 
     try:
-        value = json.loads(text, object_pairs_hook=collect_object,
-                           parse_constant=_reject_constant, parse_float=finite_float)
+        value = json.loads(
+            text,
+            object_pairs_hook=collect_object,
+            parse_constant=_reject_constant,
+            parse_float=finite_float,
+        )
     except (TypeError, ValueError) as exc:
         # Syntax/nonfinite JSON cannot be safely inspected as a contract.
         raise ContractValidationError([kind + " must be one valid finite JSON object"]) from exc
@@ -255,8 +269,13 @@ class RequestRule:
     revise_after_retrieval: bool = False
 
     def __post_init__(self) -> None:
-        for name in ("include_missing_information", "include_view_descriptions",
-                     "include_request", "include_local_evidence", "revise_after_retrieval"):
+        for name in (
+            "include_missing_information",
+            "include_view_descriptions",
+            "include_request",
+            "include_local_evidence",
+            "revise_after_retrieval",
+        ):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(name + " must be a boolean")
         if self.fixed_budget is not None and (
@@ -279,8 +298,11 @@ class RequestRule:
 
     @property
     def revision_fields(self) -> tuple[str, ...]:
-        return tuple(name for name in self.contract_fields
-                     if name in {"local_observation", "missing_information", "request"})
+        return tuple(
+            name
+            for name in self.contract_fields
+            if name in {"local_observation", "missing_information", "request"}
+        )
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -331,8 +353,11 @@ class Contract:
 
     @classmethod
     def parse(
-        cls, text: str, collaborator_ids: Sequence[str] | None = None,
-        *, rule: RequestRule = RequestRule(),
+        cls,
+        text: str,
+        collaborator_ids: Sequence[str] | None = None,
+        *,
+        rule: RequestRule = RequestRule(),
     ) -> Contract:
         if not isinstance(rule, RequestRule):
             raise ValueError("rule must be RequestRule")
@@ -366,8 +391,9 @@ class Contract:
         if not self.request_rule.revise_after_retrieval:
             raise ValueError("contract revision requires its explicit request-rule ablation")
         value, errors = _read_contract_object(text, "revision")
-        errors.extend(_contract_violations(value, fields=self.request_rule.revision_fields,
-                                           kind="revision"))
+        errors.extend(
+            _contract_violations(value, fields=self.request_rule.revision_fields, kind="revision")
+        )
         if errors:
             raise ContractValidationError(errors)
         return Contract(
@@ -380,22 +406,10 @@ class Contract:
             request_rule=self.request_rule,
         )
 
-    def to_json(self) -> str:
-        return json.dumps(self.as_dict(), ensure_ascii=False, separators=(",", ":"))
-
     @property
     def block_count(self) -> int:
         """Remote blocks transmitted for answering; the local region is local."""
         return BUDGET_BLOCKS[self.budget]
-
-    @property
-    def fraction(self) -> float:
-        return self.block_count / 256.0
-
-    @property
-    def local_evidence_blocks(self) -> int:
-        """Policy-drawn local area. Diagnostic only: it costs no communication."""
-        return 0 if self.local_evidence is None else self.local_evidence.blocks
 
 
 @dataclass(frozen=True)
@@ -520,8 +534,8 @@ class Episode:
 @dataclass(frozen=True)
 class RewardWeights:
     answer: float = 1.0
-    collaboration: float = 1.0   # PDF reference value. Configs override this;
-                                 # the effective value is recorded per run.
+    collaboration: float = 1.0  # PDF reference value. Configs override this;
+    # the effective value is recorded per run.
     communication: float = 0.05
     format: float = 0.1
 
@@ -600,8 +614,8 @@ def option_probabilities(log_likelihoods: Mapping[str, float]) -> dict[str, floa
     return {label: value / denominator for label, value in numerators.items()}
 
 
-CONTRAST_TAU = 2.0        # logit scale; Delta=1.1 (3x odds) -> J ~ 0.50
-CONTRAST_EPS = 1e-5       # clamp; bounds noise amplification near p -> 0 or 1
+CONTRAST_TAU = 2.0  # logit scale; Delta=1.1 (3x odds) -> J ~ 0.50
+CONTRAST_EPS = 1e-5  # clamp; bounds noise amplification near p -> 0 or 1
 
 
 def _logit(p, eps=CONTRAST_EPS):
@@ -610,11 +624,12 @@ def _logit(p, eps=CONTRAST_EPS):
 
 
 CONTRAST_METRICS = ("linear", "tanh_logit", "linear_mean")
-DEFAULT_CONTRAST_METRIC = "linear"   # PDF reference; D-1 is opt-in by name
+DEFAULT_CONTRAST_METRIC = "linear"  # PDF reference; D-1 is opt-in by name
 
 
-def collaboration_contrast(original, competitors, *, tau=CONTRAST_TAU, eps=CONTRAST_EPS,
-                           metric=DEFAULT_CONTRAST_METRIC):
+def collaboration_contrast(
+    original, competitors, *, tau=CONTRAST_TAU, eps=CONTRAST_EPS, metric=DEFAULT_CONTRAST_METRIC
+):
     """Tanh-squashed log-odds advantage of chosen evidence over the best control.
 
     Strictly monotonic in every argument, so the binding competitor is identical
@@ -625,8 +640,12 @@ def collaboration_contrast(original, competitors, *, tau=CONTRAST_TAU, eps=CONTR
     if not competitors:
         raise ValueError("collaboration contrast requires at least one control reading")
     for name, value in (("original", original), *competitors.items()):
-        if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not math.isfinite(value) or not 0.0 <= value <= 1.0):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or not 0.0 <= value <= 1.0
+        ):
             raise ValueError("contrast input " + str(name) + " must be a probability in [0,1]")
     if not math.isfinite(tau) or tau <= 0:
         raise ValueError("contrast tau must be finite and positive")
@@ -636,20 +655,29 @@ def collaboration_contrast(original, competitors, *, tau=CONTRAST_TAU, eps=CONTR
     # "linear_mean" swaps the strongest substitute for the expected one. The max
     # absorbs every substitute that happens to be as good as the request, which
     # biases J toward zero even when the request is genuinely informative.
-    baseline = (math.fsum(competitors.values()) / len(competitors)
-                if metric == "linear_mean" else competitors[binding])
+    baseline = (
+        math.fsum(competitors.values()) / len(competitors)
+        if metric == "linear_mean"
+        else competitors[binding]
+    )
     delta = _logit(original, eps) - _logit(baseline, eps)
     linear = original - baseline
     # Both forms are reported on every call so the linear reference stays
     # comparable across versions regardless of which one drives the reward.
-    return {"value": linear if metric in ("linear", "linear_mean") else math.tanh(delta / tau),
-            "metric_selected": metric, "linear_value": linear,
-            "tanh_logit_value": math.tanh(delta / tau), "delta_logit": delta,
-            "odds_ratio": math.exp(delta) if abs(delta) < 700 else None,
-            "binding_condition": binding, "binding_probability": competitors[binding],
-            "original_probability": original,
-            "linear_difference": original - competitors[binding],
-            "tau": tau, "epsilon": eps}
+    return {
+        "value": linear if metric in ("linear", "linear_mean") else math.tanh(delta / tau),
+        "metric_selected": metric,
+        "linear_value": linear,
+        "tanh_logit_value": math.tanh(delta / tau),
+        "delta_logit": delta,
+        "odds_ratio": math.exp(delta) if abs(delta) < 700 else None,
+        "binding_condition": binding,
+        "binding_probability": competitors[binding],
+        "original_probability": original,
+        "linear_difference": original - competitors[binding],
+        "tau": tau,
+        "epsilon": eps,
+    }
 
 
 def normalize_needs_collaboration(value: Any) -> bool:
@@ -727,8 +755,11 @@ def calculate_reward(
         if type(actual_remote_blocks) is not int or actual_remote_blocks != blocks:
             raise ValueError("actual remote block count must match the committed budget")
         blocks = actual_remote_blocks
-    necessity = (None if tier is None and needs_collaboration is None
-                 else normalize_needs_collaboration(needs_collaboration))
+    necessity = (
+        None
+        if tier is None and needs_collaboration is None
+        else normalize_needs_collaboration(needs_collaboration)
+    )
     if isinstance(budget, Contract):
         requested_partner = budget.collaborator
     partner_matches = None
@@ -745,7 +776,9 @@ def calculate_reward(
         if not rule.require_correct:
             raise ValueError("wrong-answer counterfactual skips require correctness gating")
         if tier is None or selected_answer is None or correct:
-            raise ValueError("wrong-answer counterfactual skips require an incorrect answer and valid budget")
+            raise ValueError(
+                "wrong-answer counterfactual skips require an incorrect answer and valid budget"
+            )
         if probabilities is not None:
             raise ValueError("skipped counterfactuals must not supply probability readings")
     selected_probabilities: dict[str, float] = {}
@@ -755,9 +788,7 @@ def calculate_reward(
         if correct:
             raise ValueError("a correct answer requires all four probability readings")
     else:
-        if not isinstance(probabilities, Mapping) or set(probabilities) != set(
-            CONDITIONS
-        ):
+        if not isinstance(probabilities, Mapping) or set(probabilities) != set(CONDITIONS):
             raise ValueError("exactly four named probability conditions are required")
         labels: set[str] | None = None
         for name in CONDITIONS:
@@ -778,9 +809,7 @@ def calculate_reward(
             ):
                 raise ValueError("probabilities must be finite numbers in [0,1]")
             if not math.isclose(math.fsum(values), 1.0, rel_tol=1e-7, abs_tol=1e-7):
-                raise ValueError(
-                    "option probabilities must sum to one in every condition"
-                )
+                raise ValueError("option probabilities must sum to one in every condition")
             if target not in mapping:
                 raise ValueError("target must be a supplied option")
             if selected_answer in mapping:
@@ -792,16 +821,29 @@ def calculate_reward(
             contrast = collaboration_contrast(
                 selected_probabilities["original"],
                 {name: selected_probabilities[name] for name in rule.active_controls},
-                metric={"signed_linear":"linear", "signed_linear_mean":"linear_mean"}.get(
-                    contrast_metric, contrast_metric))
+                metric={"signed_linear": "linear", "signed_linear_mean": "linear_mean"}.get(
+                    contrast_metric, contrast_metric
+                ),
+            )
             jswap = contrast["value"]
     answer_reward = weights.answer * float(correct)
     correctness_gate = correct or not rule.require_correct
-    ungated_collaboration_reward = (0.0 if jswap is None else
-        weights.collaboration * float(correctness_gate) * (jswap if signed else max(jswap, 0.0)))
+    ungated_collaboration_reward = (
+        0.0
+        if jswap is None
+        else weights.collaboration
+        * float(correctness_gate)
+        * (jswap if signed else max(jswap, 0.0))
+    )
     collaboration_gate = None if necessity is None else int(necessity)
-    collaboration_bonus_eligible = tier is not None and necessity is True and correctness_gate and partner_matches is not False
-    collaboration_reward = partner_gated_contrast(ungated_collaboration_reward, partner_matches) if necessity is True else 0.0
+    collaboration_bonus_eligible = (
+        tier is not None and necessity is True and correctness_gate and partner_matches is not False
+    )
+    collaboration_reward = (
+        partner_gated_contrast(ungated_collaboration_reward, partner_matches)
+        if necessity is True
+        else 0.0
+    )
     communication_penalty = weights.communication * blocks / 256.0
     format_penalty = weights.format * format_violations
     components = (
@@ -823,8 +865,11 @@ def calculate_reward(
         "total": total,
         "answer_reward": answer_reward,
         "collaboration_reward": collaboration_reward,
-        "reward_gate_policy": ("human_needs_collaboration_and_unique_partner_v2"
-                               if partner_matches is not None else "human_needs_collaboration_v1"),
+        "reward_gate_policy": (
+            "human_needs_collaboration_and_unique_partner_v2"
+            if partner_matches is not None
+            else "human_needs_collaboration_v1"
+        ),
         "official_partner": official_partner,
         "requested_partner": requested_partner,
         "partner_matches": partner_matches,
@@ -837,8 +882,13 @@ def calculate_reward(
         "Jswap": jswap,
         "contrast_metric": contrast_metric,
         "collaboration_contrast": contrast,
-        "counterfactual_status": ("skipped_wrong_answer" if skipped_wrong_answer else
-                                  "computed" if probabilities is not None else "unavailable"),
+        "counterfactual_status": (
+            "skipped_wrong_answer"
+            if skipped_wrong_answer
+            else "computed"
+            if probabilities is not None
+            else "unavailable"
+        ),
         "selected_answer": selected_answer,
         "answer_correct": correct,
         "format_violations": format_violations,
@@ -858,12 +908,21 @@ def calculate_reward(
 
 
 def invalid_contract_reward(
-    format_violations: int = 1, weights: RewardWeights = RewardWeights(),
-    *, rule: RewardRule = RewardRule(), needs_collaboration: bool | int | None = None,
+    format_violations: int = 1,
+    weights: RewardWeights = RewardWeights(),
+    *,
+    rule: RewardRule = RewardRule(),
+    needs_collaboration: bool | int | None = None,
 ) -> dict[str, Any]:
     if type(format_violations) is not int or format_violations < 1:
         raise ValueError("an invalid contract must have at least one format violation")
     return calculate_reward(
-        None, "__unavailable__", None, None, format_violations, weights, rule=rule,
+        None,
+        "__unavailable__",
+        None,
+        None,
+        format_violations,
+        weights,
+        rule=rule,
         needs_collaboration=needs_collaboration,
     )

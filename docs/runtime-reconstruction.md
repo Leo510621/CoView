@@ -1,0 +1,98 @@
+# Runtime reconstruction
+
+Source became readable on the restored server on 24 November 2026. Its original training environment fails with an `invalid ELF header`. Build a fresh environment from a working Python interpreter; copying that environment or its native extensions is not a repair. A separate CPU development environment is being reconstructed. No GPU or checkpoint-restore result is claimed here.
+
+## CPU installation, including offline use
+
+The [development installation](../CONTRIBUTING.md#development-environment) installs the portable CPU test dependencies. Configuration composition additionally needs Hydra. The example below uses Python 3.11, supported by [Hydra 1.3](https://hydra.cc/docs/1.3/intro/), in a new environment outside the repository.
+
+For offline installation, first prepare a wheelhouse on a connected machine with the same OS, architecture, and Python version. From this repository root on that machine:
+
+```sh
+COVIEW_WHEELHOUSE=/absolute/path/to/wheelhouse
+python -m pip wheel --wheel-dir "$COVIEW_WHEELHOUSE" \
+  '.[dev]' 'hydra-core==1.3.2' 'setuptools>=68' wheel
+```
+
+Transfer the wheelhouse and source checkout to the offline machine. Choose an unused environment directory, then run from the repository root:
+
+```sh
+COVIEW_WHEELHOUSE=/absolute/path/to/wheelhouse
+python3.11 -m venv ../coview-cpu-env-offline
+source ../coview-cpu-env-offline/bin/activate
+python -m pip install --no-index --find-links "$COVIEW_WHEELHOUSE" \
+  'setuptools>=68' wheel
+python -m pip install --no-index --find-links "$COVIEW_WHEELHOUSE" \
+  --no-build-isolation -e '.[dev]' 'hydra-core==1.3.2'
+python -m pip check
+python -m pytest -q -rs
+ruff check src tests
+ruff format --check src tests
+```
+
+`--no-build-isolation` uses the build tools installed from the wheelhouse. A missing compatible wheel must be supplied before installation can succeed. These commands are reconstruction instructions, not a recorded passing result. The development environment does not include the full training framework or GPU stack.
+
+## Complete upstream checkout and overlays
+
+The recovered dependency is [verl v0.6.1](https://github.com/verl-project/verl/tree/v0.6.1). Obtain its complete source on a connected machine, then transfer the checkout if the target is offline:
+
+```sh
+git clone --branch v0.6.1 --depth 1 \
+  https://github.com/verl-project/verl.git /absolute/path/to/verl-v0.6.1
+```
+
+From the CoView repository root, apply the four recovered overlays to that separate checkout:
+
+```sh
+COVIEW_REPO="$PWD"
+export COVIEW_VERL_SOURCE=/absolute/path/to/verl-v0.6.1
+git -C "$COVIEW_VERL_SOURCE" describe --tags --exact-match
+cp "$COVIEW_REPO/patches/verl-v0.6.1/verl/utils/dataset/rl_dataset.py" \
+  "$COVIEW_VERL_SOURCE/verl/utils/dataset/rl_dataset.py"
+cp "$COVIEW_REPO/patches/verl-v0.6.1/verl/trainer/main_ppo.py" \
+  "$COVIEW_VERL_SOURCE/verl/trainer/main_ppo.py"
+cp "$COVIEW_REPO/patches/verl-v0.6.1/verl/trainer/ppo/ray_trainer.py" \
+  "$COVIEW_VERL_SOURCE/verl/trainer/ppo/ray_trainer.py"
+cp "$COVIEW_REPO/patches/verl-v0.6.1/verl/trainer/config/ppo_trainer.yaml" \
+  "$COVIEW_VERL_SOURCE/verl/trainer/config/ppo_trainer.yaml"
+git -C "$COVIEW_VERL_SOURCE" diff --check
+git -C "$COVIEW_VERL_SOURCE" diff --stat
+```
+
+Use a fresh upstream checkout so these copies do not overwrite unrelated work. Preserve the upstream revision and overlay diff. The patch directory's `verl/version/version` is a provenance marker, not an additional code overlay. Do not add the partial patch directory to `PYTHONPATH`: the full framework and all configuration groups are required.
+
+## Compose a configuration without training
+
+With the CPU environment, Hydra, and complete patched upstream source available, this command writes a method JSON and resolved verl YAML. It does not initialize Ray, load model weights, call the selector, or train:
+
+```sh
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+python -m coview_verl.config \
+  --method-config configs/phase2_v011_full1200_collab2.json \
+  --bundle-dir /absolute/path/to/historical-data-bundle \
+  --output-root /absolute/path/to/new-config-output \
+  --official-config-dir "$COVIEW_VERL_SOURCE/verl/trainer/config" \
+  --max-steps 1
+```
+
+Choose a fresh output directory; existing configuration files are protected against overwriting. Passing `--official-config-dir` allows composition from the complete YAML tree without importing or installing the upstream training package. Composition wires paths and validates supported method settings; it does not establish that model, image, dataset, or service artifacts are present and usable.
+
+The example uses the historical JSON now recovered under `configs/`. Its original model and service paths remain in the generated configuration. Adapt a reviewed copy for a new machine, preserving the archived original. The portable tests also retain a separately documented [synthetic fixture](../tests/fixtures/README.md).
+
+## Training prerequisites and profile boundaries
+
+The current [GPU requirements](../requirements-gpu.txt) preserve target versions from the server, including Torch 2.8.0, Transformers 4.56.1, and vLLM 0.11.0. They are a starting point rather than a complete environment lock. A fresh GPU environment also needs the patched upstream package, its dependencies, and compatible native extensions, including FlashAttention. Prepare GPU wheels for the actual Linux/Python/CUDA combination separately from the CPU wheelhouse. Run `python -m pip check` and verify imports of Torch, vLLM, FlashAttention, Ray, and verl from their intended locations before attempting a model run. An import failure, including an ELF error, leaves that environment unvalidated.
+
+Original datasets/images, policy models/tokenizers/processors, selector service, and trusted checkpoint artifacts remain external. `COVIEW_MODEL_PATH` and `COVIEW_DATA_BUNDLE` select local artifacts for the relevant integration tests; `COVIEW_VERL_SOURCE` selects the complete patched checkout. See [test prerequisites](../tests/README.md). Integration tests require explicit `--run-integration` opt-in and fail when requested prerequisites are unavailable.
+
+The historical data helpers and composer default to 1,200/150/150 episodes and 1,948 training visits. These are code defaults, not a claim that every archived server profile uses one experiment protocol. `recovery-materials/server-2026-11-24/` separately retains `method-config.json`, `method-config-next.json`, and `profiles-next-run.json`; their batching, reward/advantage settings, schedule references, and machine paths must be reviewed together. The next-run profile is not validated by the historical composer example.
+
+The launcher sets `CUDA_VISIBLE_DEVICES=0`. Relevant compatibility scopes assume a single-rank FSDP1 `NO_SHARD` worker with original parameters. The campaign still runs its first-update gate, restored second-update gate, then a hardcoded 974-step stage and frozen evaluations. **Composing with `--max-steps 1` does not bound the campaign.** Reconcile the campaign and actual profile before launching a different schedule or GPU topology.
+
+## Command reference and validation record
+
+The console scripts `coview-verl-config`, `coview-verl-launch`, and `coview-verl-train` correspond to `coview_verl.config`, `coview_verl.launch`, and `coview_verl.main`. The config command only writes configuration; launch starts a detached campaign, and train starts a training stage. Their required arguments are respectively `--method-config --bundle-dir --output-root`, `--config --log`, and `--config`.
+
+Other module commands are `coview_verl.data` for bundle validation/writing, `coview_verl.schedule` for schedule construction, `coview_verl.resume` for a receipt-based resume configuration, `coview_verl.audit` for evidence reports, `api_pipeline.working_dataset` for dataset preparation/audit, and `api_pipeline.sample_log` for trace inspection. Use `python -m MODULE --help` in its required environment. Dataset builders write artifacts; training/campaign commands start processes and may contact the configured selector.
+
+Record the upstream revision and overlays, resolved dependencies, OS/CUDA/GPU details, model/dataset identities, exact configuration and command, and resulting receipts. Report CPU checks, configuration composition, GPU execution, and checkpoint restoration separately. Restoration must verify actor weights, optimizer state, RNG state, and the data cursor. The separately retained `global_step_115` checkpoint has not been restored by this recovery.

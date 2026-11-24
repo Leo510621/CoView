@@ -10,6 +10,7 @@ support. Population: VAL questions whose label needs collaboration.
   menu base rate  = mean over questions of [UAV1 offered] / menu size
                     (what a planner choosing uniformly from its menu would give)
 """
+
 from collections import Counter
 
 
@@ -28,7 +29,7 @@ def _needs_collaboration(row):
 def _choice(trajectory):
     extra = trajectory["extra"]
     if not extra.get("contract_valid"):
-        return None                       # invalid contract: no readable choice
+        return None  # invalid contract: no readable choice
     value = (extra.get("contract") or {}).get("collaborator")
     return value if isinstance(value, str) and value != "NONE" else "NONE"
 
@@ -43,27 +44,45 @@ def collaborator_sentinel(manifest, trajectories, example=EXAMPLE_COLLABORATOR):
     menus = [[view["id"] for view in row["collaborators"]] for row in questions]
     picks = [chosen.get(row["episode_id"]) for row in questions]
     named = [p for p in picks if p not in (None, "NONE")]
-    correct = sum(p == row["annotations"].get("official_partner")
-                  for p, row in zip(picks, questions) if p not in (None, "NONE"))
-    count = lambda values: dict(sorted(Counter(values).items()))
+    correct = sum(
+        p == row["annotations"].get("official_partner")
+        for p, row in zip(picks, questions)
+        if p not in (None, "NONE")
+    )
+
+    def count(values):
+        return dict(sorted(Counter(values).items()))
+
     metrics = {
         "collaboration_questions": len(questions),
         "picked_a_collaborator": len(named),
         "picked_none": sum(p == "NONE" for p in picks),
         "invalid_contract": sum(p is None for p in picks),
         "example_collaborator_rate": (named.count(example) / len(named)) if named else float("nan"),
-        "example_collaborator_label_base_rate": (labelled.count(example) / len(labelled)) if labelled else float("nan"),
-        "example_collaborator_menu_base_rate": (sum((example in m) / len(m) for m in menus) / len(menus)) if menus else float("nan"),
-        "example_collaborator_offered_rate": (sum(example in m for m in menus) / len(menus)) if menus else float("nan"),
+        "example_collaborator_label_base_rate": (labelled.count(example) / len(labelled))
+        if labelled
+        else float("nan"),
+        "example_collaborator_menu_base_rate": (
+            sum((example in m) / len(m) for m in menus) / len(menus)
+        )
+        if menus
+        else float("nan"),
+        "example_collaborator_offered_rate": (sum(example in m for m in menus) / len(menus))
+        if menus
+        else float("nan"),
         "picked_official_partner_rate": (correct / len(named)) if named else float("nan"),
     }
     base = metrics["example_collaborator_label_base_rate"]
     metrics["example_collaborator_rate_over_label_base"] = (
-        metrics["example_collaborator_rate"] / base if named and base else float("nan"))
+        metrics["example_collaborator_rate"] / base if named and base else float("nan")
+    )
     unknown = sorted(set(chosen) - set(by_id))
     if unknown:
         raise ValueError("validation trajectories outside the manifest: " + ", ".join(unknown[:3]))
-    return {"example_collaborator": example, "metrics": metrics,
-            "picks": count(p if p is not None else "INVALID" for p in picks),
-            "labels": count(label if label is not None else "UNLABELLED" for label in labels),
-            "menu_sizes": count(len(m) for m in menus)}
+    return {
+        "example_collaborator": example,
+        "metrics": metrics,
+        "picks": count(p if p is not None else "INVALID" for p in picks),
+        "labels": count(label if label is not None else "UNLABELLED" for label in labels),
+        "menu_sizes": count(len(m) for m in menus),
+    }

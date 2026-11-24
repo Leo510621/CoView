@@ -17,6 +17,7 @@ Configuration keys (all read from ``selector_api`` in the method config):
     prompt_usd_per_million   billed input price
     completion_usd_per_million
 """
+
 from __future__ import annotations
 
 import base64
@@ -36,7 +37,7 @@ from typing import TypedDict
 
 _RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 _MAX_IMAGES = 8
-_MAX_IMAGE_BYTES = 20 * 1024 ** 2
+_MAX_IMAGE_BYTES = 20 * 1024**2
 _MIME = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 # Model Studio wraps JSON answers in a markdown fence; strip it before parsing.
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.S)
@@ -68,9 +69,19 @@ _BACKEND = "local_vllm"
 
 def _new_call(stage, folder):
     """All fields present from the start; failures keep the same shape."""
-    return SelectorCall(stage=str(stage), backend=_BACKEND, folder=str(folder),
-                        attempt=0, attempts=0, status="pending", http_status=0,
-                        prompt_tokens=0, completion_tokens=0, cost_usd=0.0, seconds=0.0)
+    return SelectorCall(
+        stage=str(stage),
+        backend=_BACKEND,
+        folder=str(folder),
+        attempt=0,
+        attempts=0,
+        status="pending",
+        http_status=0,
+        prompt_tokens=0,
+        completion_tokens=0,
+        cost_usd=0.0,
+        seconds=0.0,
+    )
 
 
 class SelectorError(RuntimeError):
@@ -122,8 +133,9 @@ def _wire_messages(messages):
 
 
 def _json_instruction(schema):
-    return ("Return one JSON object matching this schema.\nJSON Schema:\n"
-            + json.dumps(schema, ensure_ascii=False, sort_keys=True, allow_nan=False))
+    return "Return one JSON object matching this schema.\nJSON Schema:\n" + json.dumps(
+        schema, ensure_ascii=False, sort_keys=True, allow_nan=False
+    )
 
 
 def _is_local(config):
@@ -138,8 +150,14 @@ def build_payload(config, payload):
     messages = _wire_messages(payload["messages"])
     messages[0]["content"].append({"type": "text", "text": _json_instruction(schema)})
     maximum = int(payload.get("max_tokens", config["max_new_tokens"]))
-    body = {"model": config["model"], "messages": messages,
-            "max_tokens": maximum, "temperature": 0, "top_p": 1, "stream": False}
+    body = {
+        "model": config["model"],
+        "messages": messages,
+        "max_tokens": maximum,
+        "temperature": 0,
+        "top_p": 1,
+        "stream": False,
+    }
     # Local vLLM: grammar-constrained JSON via the same schema; no thinking flags.
     body["max_tokens"] = int(config["max_new_tokens"])
     body["response_format"] = deepcopy(payload["response_format"])
@@ -148,15 +166,21 @@ def build_payload(config, payload):
 
 def _post(url, key, body, timeout):
     secure = url.startswith("https://")
-    remainder = url[len("https://"):] if secure else url[len("http://"):]
+    remainder = url[len("https://") :] if secure else url[len("http://") :]
     host, _, path = remainder.partition("/")
     path = "/" + path.strip("/") + "/chat/completions"
     factory = http.client.HTTPSConnection if secure else http.client.HTTPConnection
     connection = factory(host, timeout=timeout)
     try:
-        connection.request("POST", path, body=body,
-                           headers={"Authorization": "Bearer " + (key or "local"),
-                                    "Content-Type": "application/json"})
+        connection.request(
+            "POST",
+            path,
+            body=body,
+            headers={
+                "Authorization": "Bearer " + (key or "local"),
+                "Content-Type": "application/json",
+            },
+        )
         response = connection.getresponse()
         return response.status, response.read()
     except (OSError, http.client.HTTPException) as error:
@@ -176,9 +200,12 @@ def _decode(status, raw):
         raise SelectorError("invalid_response_json", retryable=retryable, status=status) from None
     if status != 200:
         detail = response.get("error") if isinstance(response, dict) else None
-        raise SelectorError("http_" + str(status) + (": " + str(detail) if detail else ""),
-                            retryable=retryable, status=status,
-                            usage=response.get("usage") if isinstance(response, dict) else None)
+        raise SelectorError(
+            "http_" + str(status) + (": " + str(detail) if detail else ""),
+            retryable=retryable,
+            status=status,
+            usage=response.get("usage") if isinstance(response, dict) else None,
+        )
     choices = response.get("choices")
     if not isinstance(choices, list) or len(choices) != 1:
         raise SelectorError("invalid_choices", retryable=True, status=status)
@@ -186,18 +213,23 @@ def _decode(status, raw):
     if choice.get("finish_reason") != "stop":
         # A truncated answer is a budget problem, not an outage: the caller
         # retries with a larger ceiling. It still bills, so keep the usage.
-        raise SelectorError("finish_reason_" + str(choice.get("finish_reason")),
-                            status=status, usage=response.get("usage"))
+        raise SelectorError(
+            "finish_reason_" + str(choice.get("finish_reason")),
+            status=status,
+            usage=response.get("usage"),
+        )
     content = (choice.get("message") or {}).get("content")
     if not isinstance(content, str) or not content.strip():
-        raise SelectorError("empty_content", retryable=True, status=status,
-                            usage=response.get("usage"))
+        raise SelectorError(
+            "empty_content", retryable=True, status=status, usage=response.get("usage")
+        )
     cleaned = _FENCE.sub(r"\1", content)
     try:
         json.loads(cleaned)
     except ValueError:
-        raise SelectorError("content_not_json", retryable=True, status=status,
-                            usage=response.get("usage")) from None
+        raise SelectorError(
+            "content_not_json", retryable=True, status=status, usage=response.get("usage")
+        ) from None
     # Normalise in place: every downstream consumer reads message.content.
     choice["message"]["content"] = cleaned
     return response
@@ -213,12 +245,17 @@ def _check_schema(response, schema):
     if not isinstance(schema, dict):
         return
     from .selector_protocol import validate_schema
+
     content = response["choices"][0]["message"]["content"]
     try:
         validate_schema(json.loads(content), schema)
     except Exception as error:
-        raise SelectorError("schema_invalid: " + str(error)[:160], retryable=True,
-                            status=200, usage=response.get("usage")) from None
+        raise SelectorError(
+            "schema_invalid: " + str(error)[:160],
+            retryable=True,
+            status=200,
+            usage=response.get("usage"),
+        ) from None
 
 
 class _PrioritySlots:
@@ -266,13 +303,19 @@ class EvidenceClient:
         self.multi_region_options = {}
         self.enforce_note_word_limit = False
         if not _is_local(self.config):
-            raise SelectorError("selector backend must be local_vllm; the hosted selector was removed")
+            raise SelectorError(
+                "selector backend must be local_vllm; the hosted selector was removed"
+            )
         self.backend = _BACKEND
-        self.metadata = {"backend": "local_vllm_openai",
-                         "model": self.config["model"], "base_url": self.config["base_url"],
-                         "price_usd_per_million": {
-                             "prompt": self.config["prompt_usd_per_million"],
-                             "completion": self.config["completion_usd_per_million"]}}
+        self.metadata = {
+            "backend": "local_vllm_openai",
+            "model": self.config["model"],
+            "base_url": self.config["base_url"],
+            "price_usd_per_million": {
+                "prompt": self.config["prompt_usd_per_million"],
+                "completion": self.config["completion_usd_per_million"],
+            },
+        }
 
     # -- credential -------------------------------------------------------
     def start(self):
@@ -286,8 +329,10 @@ class EvidenceClient:
     def _cost(self, usage):
         prompt = usage.get("prompt_tokens") or 0
         completion = usage.get("completion_tokens") or 0
-        return (prompt * self.config["prompt_usd_per_million"]
-                + completion * self.config["completion_usd_per_million"]) / 1e6
+        return (
+            prompt * self.config["prompt_usd_per_million"]
+            + completion * self.config["completion_usd_per_million"]
+        ) / 1e6
 
     # -- transport --------------------------------------------------------
     def _call_folder(self, stage):
@@ -310,11 +355,12 @@ class EvidenceClient:
         # of killing the stage. The service does not enforce maxLength in the
         # decoding grammar, so an unbounded think block can exhaust any budget.
         config = dict(self.config)
-        body = json.dumps(build_payload(config, payload),
-                          ensure_ascii=False, allow_nan=False).encode("utf-8")
+        body = json.dumps(
+            build_payload(config, payload), ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")
         attempts = int(self.config.get("max_attempts", 3))
         timeout = float(self.config.get("timeout_s", 180.0))
-        schema = (((payload.get("response_format") or {}).get("json_schema") or {}).get("schema"))
+        schema = ((payload.get("response_format") or {}).get("json_schema") or {}).get("schema")
         folder = self._call_folder(stage)
         record = _new_call(stage, folder.relative_to(self.root))
         record["backend"] = self.backend
@@ -331,40 +377,59 @@ class EvidenceClient:
                     record["last_error"] = error.reason
                     if error.reason.startswith("finish_reason_length") and attempt < attempts:
                         config["max_new_tokens"] = min(config["max_new_tokens"] * 2, 32768)
-                        body = json.dumps(build_payload(config, payload),
-                                          ensure_ascii=False, allow_nan=False).encode("utf-8")
+                        body = json.dumps(
+                            build_payload(config, payload), ensure_ascii=False, allow_nan=False
+                        ).encode("utf-8")
                         record["escalated_max_tokens"] = config["max_new_tokens"]
                         continue
                     if error.usage:
-                        record.update(prompt_tokens=error.usage.get("prompt_tokens") or 0,
-                                      completion_tokens=error.usage.get("completion_tokens") or 0,
-                                      cost_usd=self._cost(error.usage))
+                        record.update(
+                            prompt_tokens=error.usage.get("prompt_tokens") or 0,
+                            completion_tokens=error.usage.get("completion_tokens") or 0,
+                            cost_usd=self._cost(error.usage),
+                        )
                     if not error.retryable or attempt == attempts:
                         try:
                             (folder / "failed-response.json").write_text(
-                                json.dumps({"reason": error.reason, "status": error.status,
-                                            "http_status": error.status}, indent=2) + "\n",
-                                encoding="utf-8")
+                                json.dumps(
+                                    {
+                                        "reason": error.reason,
+                                        "status": error.status,
+                                        "http_status": error.status,
+                                    },
+                                    indent=2,
+                                )
+                                + "\n",
+                                encoding="utf-8",
+                            )
                         except OSError:
                             pass
                         # Record failures too: without them a stage that dies on
                         # one truncated answer leaves no trace in the ledger.
-                        record.update(status="failed", http_status=error.status or 0,
-                                      seconds=time.perf_counter() - started,
-                                      reason=error.reason, retryable=error.retryable)
+                        record.update(
+                            status="failed",
+                            http_status=error.status or 0,
+                            seconds=time.perf_counter() - started,
+                            reason=error.reason,
+                            retryable=error.retryable,
+                        )
                         with self._lock:
                             self.calls.append(record)
                         self.save_usage(record)
                         raise
                     time.sleep(min(30.0, 3.0 * 2 ** (attempt - 1)))
         (folder / "response.json").write_text(
-            json.dumps(response, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+            json.dumps(response, ensure_ascii=False, allow_nan=False), encoding="utf-8"
+        )
         usage = response.get("usage") or {}
-        record.update(status="ok", http_status=status,
-                      prompt_tokens=usage.get("prompt_tokens"),
-                      completion_tokens=usage.get("completion_tokens"),
-                      cost_usd=self._cost(usage),
-                      seconds=time.perf_counter() - started)
+        record.update(
+            status="ok",
+            http_status=status,
+            prompt_tokens=usage.get("prompt_tokens"),
+            completion_tokens=usage.get("completion_tokens"),
+            cost_usd=self._cost(usage),
+            seconds=time.perf_counter() - started,
+        )
         with self._lock:
             self.calls.append(record)
         self.save_usage(record)
@@ -382,9 +447,13 @@ class EvidenceClient:
         with self._lock:
             total = sum(call.get("cost_usd") or 0.0 for call in self.calls)
             calls = len(self.calls)
-        (self.root / "usage.json").write_text(json.dumps(
-            {"calls": calls, "cost_usd": round(total, 6),
-             "model": self.config["model"]}, indent=2) + "\n")
+        (self.root / "usage.json").write_text(
+            json.dumps(
+                {"calls": calls, "cost_usd": round(total, 6), "model": self.config["model"]},
+                indent=2,
+            )
+            + "\n"
+        )
 
     def close(self):
         self._closed, self._key = True, None

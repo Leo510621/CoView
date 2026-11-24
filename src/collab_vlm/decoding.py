@@ -1,11 +1,15 @@
 """Decode sampled actions without hiding protocol violations."""
+
 from __future__ import annotations
 
 
 def generation_eos_ids(model, tokenizer):
     """Use the declared generation stop IDs, with config/tokenizer fallbacks."""
-    for source in (getattr(model, "generation_config", None),
-                   getattr(model, "config", None), tokenizer):
+    for source in (
+        getattr(model, "generation_config", None),
+        getattr(model, "config", None),
+        tokenizer,
+    ):
         value = getattr(source, "eos_token_id", None)
         if value is not None:
             return tuple(value) if isinstance(value, (list, tuple)) else (value,)
@@ -22,5 +26,4 @@ def decode_action(tokenizer, tokens, *, eos_ids=()):
     ids = list(tokens)
     if ids and ids[-1] in eos_ids:
         ids.pop()
-    return tokenizer.decode(ids, skip_special_tokens=False,
-                            clean_up_tokenization_spaces=False)
+    return tokenizer.decode(ids, skip_special_tokens=False, clean_up_tokenization_spaces=False)

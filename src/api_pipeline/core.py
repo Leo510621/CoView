@@ -15,8 +15,14 @@ from .debug import traced
 BUDGET_BLOCKS = {"1/8": 32, "1/4": 64, "3/8": 96, "1/2": 128}
 REMOTE_SHAPES = {"1/8": (8, 4), "1/4": (8, 8), "3/8": (12, 8), "1/2": (16, 8)}
 GEOMETRY_PROFILES = ("legacy_rectangles_v1", "rp_rectangles_v2", "rp_landscape_v3")
-CONTRACT_FIELDS = {"local_observation", "local_evidence", "missing_information",
-                   "collaborator", "request", "budget"}
+CONTRACT_FIELDS = {
+    "local_observation",
+    "local_evidence",
+    "missing_information",
+    "collaborator",
+    "request",
+    "budget",
+}
 TEXT_CONTRACT_FIELDS = CONTRACT_FIELDS - {"local_evidence"}
 REGION_FIELDS = ("x", "y", "w", "h")
 GRID = 16
@@ -24,7 +30,9 @@ CONDITIONS = ("original", "local", "cross", "same")
 
 
 def canonical_json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
 
 
 def write_json(path: Path, value: object) -> None:
@@ -40,14 +48,18 @@ class ContractValidationError(ValueError):
         if not self.violations or any(type(x) is not str or not x for x in self.violations):
             raise ValueError("contract violations must be nonempty descriptions")
         self.violation_count = len(self.violations)
-        super().__init__(f"contract has {self.violation_count} format violation(s): " + "; ".join(self.violations))
+        super().__init__(
+            f"contract has {self.violation_count} format violation(s): "
+            + "; ".join(self.violations)
+        )
 
 
 def _contract_violations(value, collaborators=None):
     if not isinstance(value, dict):
         return ["contract must be one JSON object"]
-    violations = [f"missing required field: {name}"
-                  for name in sorted(TEXT_CONTRACT_FIELDS - set(value))]
+    violations = [
+        f"missing required field: {name}" for name in sorted(TEXT_CONTRACT_FIELDS - set(value))
+    ]
     violations.extend(f"unexpected field: {name}" for name in sorted(set(value) - CONTRACT_FIELDS))
     if "local_evidence" in value:
         try:
@@ -88,6 +100,7 @@ class Contract:
         if type(raw) is not str:
             raise ContractValidationError(["contract must be raw JSON text"])
         duplicates = []
+
         def unique(pairs):
             result = {}
             for key, value in pairs:
@@ -96,18 +109,28 @@ class Contract:
                 else:
                     result[key] = value
             return result
+
         def reject_constant(value):
             raise ValueError("nonfinite JSON constant")
+
         try:
             value = json.loads(raw, object_pairs_hook=unique, parse_constant=reject_constant)
         except (ValueError, TypeError) as exc:
-            raise ContractValidationError(["contract must be valid finite JSON: " + str(exc)]) from None
+            raise ContractValidationError(
+                ["contract must be valid finite JSON: " + str(exc)]
+            ) from None
         violations = duplicates + _contract_violations(value, collaborators)
         if violations:
             raise ContractValidationError(violations)
         region = value.get("local_evidence")
-        return cls(**{**value, "local_evidence": tuple(
-            region[name] for name in REGION_FIELDS) if isinstance(region, dict) else region})
+        return cls(
+            **{
+                **value,
+                "local_evidence": tuple(region[name] for name in REGION_FIELDS)
+                if isinstance(region, dict)
+                else region,
+            }
+        )
 
     def public(self) -> dict:
         """Selector-visible contract, including the policy-drawn local region."""
@@ -138,7 +161,12 @@ class Rect:
         if any(type(v) is not int for v in value.values()):
             raise ValueError("grid coordinates must be integers")
         rect = cls(**value)
-        if min(rect.x, rect.y) < 0 or min(rect.w, rect.h) < 1 or rect.x + rect.w > 16 or rect.y + rect.h > 16:
+        if (
+            min(rect.x, rect.y) < 0
+            or min(rect.w, rect.h) < 1
+            or rect.x + rect.w > 16
+            or rect.y + rect.h > 16
+        ):
             raise ValueError("rectangle outside the 16x16 full-image grid")
         return rect
 
@@ -159,14 +187,23 @@ class Rect:
         return self.w * self.h
 
     def disjoint(self, other: "Rect") -> bool:
-        return (self.x + self.w <= other.x or other.x + other.w <= self.x
-                or self.y + self.h <= other.y or other.y + other.h <= self.y)
+        return (
+            self.x + self.w <= other.x
+            or other.x + other.w <= self.x
+            or self.y + self.h <= other.y
+            or other.y + other.h <= self.y
+        )
 
     def pixels(self, shape: tuple[int, ...]) -> tuple[int, int, int, int]:
         height, width = shape[:2]
         if width % 16 or height % 16:
             raise ValueError("canonical image dimensions must be divisible by 16")
-        return self.x * width // 16, self.y * height // 16, (self.x + self.w) * width // 16, (self.y + self.h) * height // 16
+        return (
+            self.x * width // 16,
+            self.y * height // 16,
+            (self.x + self.w) * width // 16,
+            (self.y + self.h) * height // 16,
+        )
 
 
 def save_image(path: Path, image: np.ndarray) -> None:
@@ -187,16 +224,30 @@ def grid_image(image: np.ndarray) -> np.ndarray:
         draw.line((index * width // 16, 0, index * width // 16, height), fill="#ffff00", width=1)
         draw.line((0, index * height // 16, width, index * height // 16), fill="#ffff00", width=1)
     for index in range(16):
-        draw.text((index * width // 16 + 2, 2), str(index), fill="#ffffff", stroke_width=1, stroke_fill="#000000")
-        draw.text((2, index * height // 16 + 2), str(index), fill="#ffffff", stroke_width=1, stroke_fill="#000000")
+        draw.text(
+            (index * width // 16 + 2, 2),
+            str(index),
+            fill="#ffffff",
+            stroke_width=1,
+            stroke_fill="#000000",
+        )
+        draw.text(
+            (2, index * height // 16 + 2),
+            str(index),
+            fill="#ffffff",
+            stroke_width=1,
+            stroke_fill="#000000",
+        )
     return np.asarray(canvas)
 
 
 def candidate_bank(w: int, h: int) -> dict[str, Rect]:
     """A disclosed finite rectangular action set for evidence selection."""
+
     def anchors(length):
         end = 16 - length
         return sorted({0, end, end // 2, *range(0, end + 1, 4)})
+
     rects = [Rect(x, y, w, h) for y in anchors(h) for x in anchors(w)]
     return {f"C{index:02d}": rect for index, rect in enumerate(rects)}
 
@@ -215,18 +266,9 @@ def _shape_bank(shapes) -> dict[str, Rect]:
     return {f"C{index:02d}": rect for index, rect in enumerate(rectangles)}
 
 
-def local_candidates(geometry_profile: str = "legacy_rectangles_v1") -> dict[str, Rect]:
-    """Finite local search bank, with an optional larger evidence edit.
-
-    The RP requires matching local target/donor size, not one universal 4x4
-    target. The expanded bank remains finite; it does not promise coverage of
-    distributed evidence or the existence of semantically suitable controls.
-    """
-    profile = _geometry_profile(geometry_profile)
-    return _shape_bank(((4, 4),) if profile == "legacy_rectangles_v1" else ((4, 4), (8, 8)))
-
-
-def remote_candidates(budget: str, geometry_profile: str = "legacy_rectangles_v1") -> dict[str, Rect]:
+def remote_candidates(
+    budget: str, geometry_profile: str = "legacy_rectangles_v1"
+) -> dict[str, Rect]:
     """Exact-area remote rectangles; only historical v2 offers rotations.
 
     rp_landscape_v3 fixes one width/height pair per budget. Candidate IDs for
@@ -236,7 +278,9 @@ def remote_candidates(budget: str, geometry_profile: str = "legacy_rectangles_v1
     if type(budget) is not str or budget not in REMOTE_SHAPES:
         raise ValueError("unknown retrieval budget")
     width, height = REMOTE_SHAPES[budget]
-    shapes = ((width, height), (height, width)) if profile == "rp_rectangles_v2" else ((width, height),)
+    shapes = (
+        ((width, height), (height, width)) if profile == "rp_rectangles_v2" else ((width, height),)
+    )
     return _shape_bank(shapes)
 
 
@@ -251,29 +295,41 @@ def local_donor_candidates(target: Rect, limit: int = 24) -> dict[str, Rect]:
     if not isinstance(target, Rect):
         raise ValueError("local donor candidates require the policy's target rectangle")
     stride = max(1, min(target.w, target.h) // 2)
-    places = [Rect(x, y, target.w, target.h)
-              for y in range(0, GRID - target.h + 1, stride)
-              for x in range(0, GRID - target.w + 1, stride)
-              if Rect(x, y, target.w, target.h).disjoint(target)]
-    for edge in (Rect(0, 0, target.w, target.h),
-                 Rect(GRID - target.w, 0, target.w, target.h),
-                 Rect(0, GRID - target.h, target.w, target.h),
-                 Rect(GRID - target.w, GRID - target.h, target.w, target.h)):
+    places = [
+        Rect(x, y, target.w, target.h)
+        for y in range(0, GRID - target.h + 1, stride)
+        for x in range(0, GRID - target.w + 1, stride)
+        if Rect(x, y, target.w, target.h).disjoint(target)
+    ]
+    for edge in (
+        Rect(0, 0, target.w, target.h),
+        Rect(GRID - target.w, 0, target.w, target.h),
+        Rect(0, GRID - target.h, target.w, target.h),
+        Rect(GRID - target.w, GRID - target.h, target.w, target.h),
+    ):
         if edge.disjoint(target) and edge not in places:
             places.append(edge)
     if not places:
         raise ValueError("the policy's local evidence region leaves no disjoint same-size donor")
     centre = (target.x + target.w / 2, target.y + target.h / 2)
-    places.sort(key=lambda rect: -((rect.x + rect.w / 2 - centre[0]) ** 2
-                                   + (rect.y + rect.h / 2 - centre[1]) ** 2))
+    places.sort(
+        key=lambda rect: -(
+            (rect.x + rect.w / 2 - centre[0]) ** 2 + (rect.y + rect.h / 2 - centre[1]) ** 2
+        )
+    )
     return {f"C{index:02d}": rect for index, rect in enumerate(places[:limit])}
 
 
 def feasible_originals(candidates: Mapping[str, Rect]) -> dict[str, Rect]:
     """Offer only originals with a disjoint donor having the identical shape."""
-    return {key: rect for key, rect in candidates.items() if any(
-        (other.w, other.h) == (rect.w, rect.h) and rect.disjoint(other)
-        for other in candidates.values())}
+    return {
+        key: rect
+        for key, rect in candidates.items()
+        if any(
+            (other.w, other.h) == (rect.w, rect.h) and rect.disjoint(other)
+            for other in candidates.values()
+        )
+    }
 
 
 def candidate_sheet(image: np.ndarray, candidates: Mapping[str, Rect]) -> np.ndarray:
@@ -296,7 +352,9 @@ def candidate_sheet(image: np.ndarray, candidates: Mapping[str, Rect]) -> np.nda
 
 
 @traced("debug_region_validation", "RP pp.4,6,8: source geometry and equal blocks")
-def validate_plan(value: dict, budget: str, *, geometry_profile: str = "legacy_rectangles_v1") -> dict[str, Rect]:
+def validate_plan(
+    value: dict, budget: str, *, geometry_profile: str = "legacy_rectangles_v1"
+) -> dict[str, Rect]:
     names = {"local_target", "local_donor", "remote", "same_case", "cross_case"}
     if not isinstance(value, dict) or set(value) != names | {"selection_notes"}:
         raise ValueError("region plan has unexpected fields")
@@ -310,21 +368,31 @@ def validate_plan(value: dict, budget: str, *, geometry_profile: str = "legacy_r
     # The local target is the small policy's own contract region at any legal
     # size; only the donor must match its shape and avoid overlapping it.
     if (target.w, target.h) != (donor.w, donor.h) or not target.disjoint(donor):
-        raise ValueError("local control requires a disjoint same-shape donor for the policy's region")
-    allowed_remote = {(rect.w, rect.h) for rect in remote_candidates(budget, geometry_profile).values()}
+        raise ValueError(
+            "local control requires a disjoint same-shape donor for the policy's region"
+        )
+    allowed_remote = {
+        (rect.w, rect.h) for rect in remote_candidates(budget, geometry_profile).values()
+    }
     expected = (rects["remote"].w, rects["remote"].h)
     for name in ("remote", "same_case", "cross_case"):
-        if ((rects[name].w, rects[name].h) not in allowed_remote or (rects[name].w, rects[name].h) != expected
-                or rects[name].blocks != BUDGET_BLOCKS[budget]):
-            raise ValueError("remote evidence/controls require profile-legal matching shapes and exact budget")
+        if (
+            (rects[name].w, rects[name].h) not in allowed_remote
+            or (rects[name].w, rects[name].h) != expected
+            or rects[name].blocks != BUDGET_BLOCKS[budget]
+        ):
+            raise ValueError(
+                "remote evidence/controls require profile-legal matching shapes and exact budget"
+            )
     if not rects["remote"].disjoint(rects["same_case"]):
         raise ValueError("same-case distractor overlaps requested region")
     return rects
 
 
 @traced("debug_conditions", "RP pp.4,8-9: only the designated image region changes")
-def build_conditions(local: np.ndarray, remote: np.ndarray, cross: np.ndarray,
-                     rects: Mapping[str, Rect]) -> tuple[dict[str, tuple[np.ndarray, np.ndarray]], dict]:
+def build_conditions(
+    local: np.ndarray, remote: np.ndarray, cross: np.ndarray, rects: Mapping[str, Rect]
+) -> tuple[dict[str, tuple[np.ndarray, np.ndarray]], dict]:
     if local.shape != remote.shape or remote.shape != cross.shape:
         raise ValueError("all canonical views must have identical raster dimensions")
     target = rects["local_target"]
@@ -341,10 +409,18 @@ def build_conditions(local: np.ndarray, remote: np.ndarray, cross: np.ndarray,
     outside = np.ones(local.shape[:2], dtype=bool)
     outside[y0:y1, x0:x1] = False
     checks = {
-        "local_outside_target_identical": bool(np.array_equal(changed_local[outside], local[outside])),
-        "local_target_equals_donor": bool(np.array_equal(changed_local[y0:y1, x0:x1], crop(local, rects["local_donor"]))),
-        "local_control_remote_identical": bool(np.array_equal(conditions["original"][1], conditions["local"][1])),
-        "remote_controls_local_identical": all(np.array_equal(conditions[n][0], local) for n in ("cross", "same")),
+        "local_outside_target_identical": bool(
+            np.array_equal(changed_local[outside], local[outside])
+        ),
+        "local_target_equals_donor": bool(
+            np.array_equal(changed_local[y0:y1, x0:x1], crop(local, rects["local_donor"]))
+        ),
+        "local_control_remote_identical": bool(
+            np.array_equal(conditions["original"][1], conditions["local"][1])
+        ),
+        "remote_controls_local_identical": all(
+            np.array_equal(conditions[n][0], local) for n in ("cross", "same")
+        ),
         "equal_remote_pixel_shapes": len({conditions[n][1].shape for n in CONDITIONS}) == 1,
         "full_local_blocks": 256,
         "returned_remote_blocks": rects["remote"].blocks,
@@ -354,8 +430,12 @@ def build_conditions(local: np.ndarray, remote: np.ndarray, cross: np.ndarray,
         "cross_control_pixels_changed": bool(np.any(conditions["cross"][1] != requested)),
     }
     pixel_diagnostics = {
-        "local_control_pixels_changed", "same_control_pixels_changed", "cross_control_pixels_changed"
+        "local_control_pixels_changed",
+        "same_control_pixels_changed",
+        "cross_control_pixels_changed",
     }
-    if not all(v for name, v in checks.items() if type(v) is bool and name not in pixel_diagnostics):
+    if not all(
+        v for name, v in checks.items() if type(v) is bool and name not in pixel_diagnostics
+    ):
         raise ValueError(f"image intervention check failed: {checks}")
     return conditions, checks

@@ -1,4 +1,5 @@
 """Pure arithmetic checks: no model, API, backward or optimizer construction."""
+
 import math
 import unittest
 
@@ -18,8 +19,12 @@ class PolicyCorrectionTests(unittest.TestCase):
         self.assertFalse(row["engine_probability_equality_claimed"])
 
     def test_unavailable_or_context_probabilities_rejected(self):
-        for args in (([], [], []), ([-1], [-1], [0]), ([-1, -1], [-1, 0], [1, 0]),
-                     ([-1], [float("nan")], [1])):
+        for args in (
+            ([], [], []),
+            ([-1], [-1], [0]),
+            ([-1, -1], [-1, 0], [1, 0]),
+            ([-1], [float("nan")], [1]),
+        ):
             with self.assertRaises(ValueError):
                 trajectory_importance(*args)
 

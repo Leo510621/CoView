@@ -7,6 +7,7 @@ local questions only; every remaining visit of every level is shuffled together.
 No step lists the same question twice, which is what the official
 RandomSampler guarantees within an epoch of unique prompts.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -46,7 +47,7 @@ def _repair_step_duplicates(visits, per_step, rng):
     steps = len(visits) // per_step
 
     def members(step):
-        return visits[step * per_step:(step + 1) * per_step]
+        return visits[step * per_step : (step + 1) * per_step]
 
     for step in range(steps):
         seen = set()
@@ -64,8 +65,14 @@ def _repair_step_duplicates(visits, per_step, rng):
                 if identity in members(other):
                     continue
                 current = set(members(step))
-                swap = next((j for j in range(other * per_step, (other + 1) * per_step)
-                             if visits[j] not in current), None)
+                swap = next(
+                    (
+                        j
+                        for j in range(other * per_step, (other + 1) * per_step)
+                        if visits[j] not in current
+                    ),
+                    None,
+                )
                 if swap is not None:
                     visits[index], visits[swap] = visits[swap], visits[index]
                     seen.add(visits[index])
@@ -75,8 +82,9 @@ def _repair_step_duplicates(visits, per_step, rng):
     return visits
 
 
-def build_schedule(rows, *, passes=LEVEL_PASSES, per_step=QUESTIONS_PER_STEP,
-                   warmup_steps=WARMUP_STEPS, seed=SEED):
+def build_schedule(
+    rows, *, passes=LEVEL_PASSES, per_step=QUESTIONS_PER_STEP, warmup_steps=WARMUP_STEPS, seed=SEED
+):
     """Return the ordered visit list; independent of manifest row order."""
     by_level = {level: [] for level in passes}
     for row in rows:
@@ -86,20 +94,29 @@ def build_schedule(rows, *, passes=LEVEL_PASSES, per_step=QUESTIONS_PER_STEP,
     for level in sorted(passes):
         ids = sorted(by_level[level])
         # One fresh permutation per pass: no question repeats before all have run.
-        level_visits[level] = [identity for _ in range(passes[level])
-                               for identity in rng.sample(ids, len(ids))]
+        level_visits[level] = [
+            identity for _ in range(passes[level]) for identity in rng.sample(ids, len(ids))
+        ]
     warmup = warmup_steps * per_step
     if warmup > len(level_visits[0]):
         raise ValueError("the local warm-up needs more visits than level 0 provides")
     head = _repair_step_duplicates(level_visits[0][:warmup], per_step, rng)
-    mixed = level_visits[0][warmup:] + [identity for level in sorted(passes) if level
-                                        for identity in level_visits[level]]
+    mixed = level_visits[0][warmup:] + [
+        identity for level in sorted(passes) if level for identity in level_visits[level]
+    ]
     rng.shuffle(mixed)
     return head + _repair_step_duplicates(mixed, per_step, rng)
 
 
-def schedule_report(rows, schedule, *, passes=LEVEL_PASSES, per_step=QUESTIONS_PER_STEP,
-                    warmup_steps=WARMUP_STEPS, expected_level_counts=EXPECTED_LEVEL_COUNTS):
+def schedule_report(
+    rows,
+    schedule,
+    *,
+    passes=LEVEL_PASSES,
+    per_step=QUESTIONS_PER_STEP,
+    warmup_steps=WARMUP_STEPS,
+    expected_level_counts=EXPECTED_LEVEL_COUNTS,
+):
     """Check every declared property and return the measured evidence."""
     level = {row["episode_id"]: question_level(row) for row in rows}
     questions = Counter(level.values())
@@ -107,7 +124,7 @@ def schedule_report(rows, schedule, *, passes=LEVEL_PASSES, per_step=QUESTIONS_P
     wrong = sorted(identity for identity in level if visits[identity] != passes[level[identity]])
     unknown = sorted(set(visits) - set(level))
     warmup = warmup_steps * per_step
-    steps = [schedule[i:i + per_step] for i in range(0, len(schedule), per_step)]
+    steps = [schedule[i : i + per_step] for i in range(0, len(schedule), per_step)]
     repeated_steps = [index + 1 for index, step in enumerate(steps) if len(set(step)) != len(step)]
     mixed_levels = [level[identity] for identity in schedule[warmup:]]
     first_step = {}
@@ -116,9 +133,13 @@ def schedule_report(rows, schedule, *, passes=LEVEL_PASSES, per_step=QUESTIONS_P
     report = {
         "unique_questions": len(level),
         "questions_by_level": {str(k): questions[k] for k in sorted(questions)},
-        "expected_questions_by_level": {str(k): v for k, v in sorted(expected_level_counts.items())},
+        "expected_questions_by_level": {
+            str(k): v for k, v in sorted(expected_level_counts.items())
+        },
         "passes_by_level": {str(k): v for k, v in sorted(passes.items())},
-        "visits_by_level": {str(k): sum(1 for i in schedule if level.get(i) == k) for k in sorted(passes)},
+        "visits_by_level": {
+            str(k): sum(1 for i in schedule if level.get(i) == k) for k in sorted(passes)
+        },
         "total_visits": len(schedule),
         "steps": len(schedule) / per_step,
         "questions_with_wrong_visit_count": len(wrong),
@@ -132,9 +153,13 @@ def schedule_report(rows, schedule, *, passes=LEVEL_PASSES, per_step=QUESTIONS_P
         "first_step_by_level": {str(k): v for k, v in sorted(first_step.items())},
     }
     report["valid"] = (
-        questions == Counter(expected_level_counts) and not wrong and not unknown
-        and len(schedule) % per_step == 0 and report["warmup_all_level_0"]
-        and not repeated_steps)
+        questions == Counter(expected_level_counts)
+        and not wrong
+        and not unknown
+        and len(schedule) % per_step == 0
+        and report["warmup_all_level_0"]
+        and not repeated_steps
+    )
     return report
 
 
@@ -159,11 +184,16 @@ def main(argv=None):
     output.mkdir(parents=True)
     shutil.copyfile(args.train, output / "train.jsonl")
     shutil.copyfile(args.val, output / "val.jsonl")
-    (output / "train-schedule.json").write_text(json.dumps(schedule, ensure_ascii=False, indent=2) + "\n")
-    report.update(seed=args.seed, source_train=str(Path(args.train).resolve()),
-                  source_val=str(Path(args.val).resolve()),
-                  rule="steps 1-%d local only; remaining visits one seeded shuffle; no repeated "
-                       "question within a step" % WARMUP_STEPS)
+    (output / "train-schedule.json").write_text(
+        json.dumps(schedule, ensure_ascii=False, indent=2) + "\n"
+    )
+    report.update(
+        seed=args.seed,
+        source_train=str(Path(args.train).resolve()),
+        source_val=str(Path(args.val).resolve()),
+        rule="steps 1-%d local only; remaining visits one seeded shuffle; no repeated "
+        "question within a step" % WARMUP_STEPS,
+    )
     (output / "schedule-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 

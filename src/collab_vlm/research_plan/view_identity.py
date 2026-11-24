@@ -6,6 +6,7 @@ mapping is never handed to a prompt builder. A missing or conflicting identity
 is reported, never inferred from the question text, the gold answer or the
 collaborator list.
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -42,10 +43,12 @@ def local_view_id(episode) -> str:
     if canonical is None and legacy is None:
         raise ViewIdentityError(
             "episode carries no public local view identity; it cannot be "
-            "inferred from the question, gold answer or collaborator IDs")
+            "inferred from the question, gold answer or collaborator IDs"
+        )
     if canonical is not None and legacy is not None and canonical != legacy:
-        raise ViewIdentityError("local_view_id and local_view disagree: %r vs %r"
-                                % (canonical, legacy))
+        raise ViewIdentityError(
+            "local_view_id and local_view disagree: %r vs %r" % (canonical, legacy)
+        )
     identity = canonical if canonical is not None else legacy
     collaborators = {view.id for view in getattr(episode, "collaborators", ())}
     if identity in collaborators:
@@ -57,8 +60,11 @@ def identity_record(episode) -> dict:
     """Public provenance for logs: which key supplied the identity."""
     annotations = getattr(episode, "annotations", {})
     annotations = annotations if isinstance(annotations, Mapping) else {}
-    return {"local_view_id": local_view_id(episode),
-            "source_field": CANONICAL_FIELD if _candidate(annotations, CANONICAL_FIELD)
-                            else LEGACY_FIELD,
-            "projected_fields": [CANONICAL_FIELD],
-            "private_annotations_projected": False}
+    return {
+        "local_view_id": local_view_id(episode),
+        "source_field": CANONICAL_FIELD
+        if _candidate(annotations, CANONICAL_FIELD)
+        else LEGACY_FIELD,
+        "projected_fields": [CANONICAL_FIELD],
+        "private_annotations_projected": False,
+    }

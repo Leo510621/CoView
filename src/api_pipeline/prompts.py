@@ -1,7 +1,8 @@
 """Question-grounded prompt policy; output schemas and RP stage boundaries stay fixed."""
+
 from __future__ import annotations
 
-from collab_vlm.research_plan.prompts import PROMPT_POLICY_VERSION
+from collab_vlm.research_plan.prompts import PROMPT_POLICY_VERSION as PROMPT_POLICY_VERSION
 
 from .core import canonical_json
 from .selector_protocol import OUTPUT_INSTRUCTIONS, FEW_SHOT_DEMONSTRATIONS
@@ -96,9 +97,20 @@ different cases or use similar coordinates as evidence of correspondence.""",
 
 REGION_OUTPUT_INSTRUCTIONS = OUTPUT_INSTRUCTIONS
 
+
 def region_prompt(task: str, context: dict, guidance: str = "") -> str:
     if task not in REGION_TASKS or context.get("selection_task") != task:
         raise ValueError("region prompt task and actual selection context must agree")
-    return (REGION_MATCHING_RUBRIC + "\n" + REGION_TASKS[task] + "\n" + guidance + "\n"
-            + FEW_SHOT_DEMONSTRATIONS + "\n" + REGION_OUTPUT_INSTRUCTIONS + "Actual data:\n" + canonical_json(context))
-
+    return (
+        REGION_MATCHING_RUBRIC
+        + "\n"
+        + REGION_TASKS[task]
+        + "\n"
+        + guidance
+        + "\n"
+        + FEW_SHOT_DEMONSTRATIONS
+        + "\n"
+        + REGION_OUTPUT_INSTRUCTIONS
+        + "Actual data:\n"
+        + canonical_json(context)
+    )

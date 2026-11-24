@@ -1,4 +1,5 @@
 """_words_to_bool must equal the original per-token shift formula bit for bit."""
+
 import unittest
 
 import numpy as np

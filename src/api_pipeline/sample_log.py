@@ -26,12 +26,12 @@ channel. Raw contract and answer text are retained, including malformed output.
 
 Image bytes are never written here; only paths and sanitized message structure.
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import math
-import os
 from pathlib import Path
 import threading
 import time
@@ -42,7 +42,7 @@ _LOCK = threading.Lock()
 
 # Quality is a heuristic audit aid, not ground truth. Each flag costs weight;
 # the score is only used to rank candidates for human review.
-NEGLIGIBLE_JSWAP = 0.05      # Heuristic audit threshold, not an established noise floor.
+NEGLIGIBLE_JSWAP = 0.05  # Heuristic audit threshold, not an established noise floor.
 SATURATION_PROBABILITY = 0.9999  # reliability caution: logit amplifies scoring noise
 
 FLAG_WEIGHTS = {
@@ -60,43 +60,31 @@ FLAG_WEIGHTS = {
     "replay_error_above_tolerance": 0.30,
 }
 FLAG_REASONS = {
-    "counterfactuals_unmeasured":
-        "replacement controls were not validly measured; the observed answer remains "
-        "recorded and J is unavailable. Training reward eligibility depends on the "
-        "collaboration gate; an inactive gate can leave the task reward defined",
-    "correct_but_evidence_independent":
-        "answer correct and scored, but J_swap <= 0: the retrieved evidence did not "
-        "support the chosen answer more than its replacements",
-    "negligible_evidence_contrast":
-        "answer correct and J_swap is positive but below the configured heuristic audit "
-        "threshold. This is not an established noise floor, does not make the bonus "
-        "zero and does not determine its effect on normalized training advantages",
-    "saturated_confidence":
-        "the original and binding control probabilities are near saturation, where logit "
-        "transforms amplify probability perturbations. For linear J=S0-max(S1,S2,S3), "
-        "the bounds are S0-1 <= J <= S0; high S0 alone does not force a small contrast",
-    "positive_bonus_with_contested_control":
-        "collaboration bonus is positive while the selector's own review left a control "
-        "contradicted or uncertain, so the probability gap may come from a bad control",
-    "low_confidence_correct":
-        "correct answer whose normalized probability is near chance: plausibly a lucky "
-        "guess receiving a full answer reward",
-    "jswap_sign_unstable":
-        "repeat scoring of the identical input changed the sign of J_swap, so the "
-        "collaboration term is numerically fragile here",
-    "unmeasured_jswap_rewarded":
-        "collaboration reward is positive while J_swap was never measured; this should "
-        "be impossible and indicates a reward-assembly defect",
-    "rewarded_despite_format_violation":
-        "total reward stayed positive although the contract carried format violations",
-    "budget_inflation":
-        "a large retrieval budget was paid for without producing a positive J_swap",
-    "degenerate_local_evidence":
-        "the policy's own local evidence region is near-trivial or near-whole-frame, "
-        "which avoids committing to a real localization",
-    "replay_error_above_tolerance":
-        "sampled and recomputed log-probabilities disagree beyond tolerance, so the "
-        "logged reward may not belong to the sampling policy",
+    "counterfactuals_unmeasured": "replacement controls were not validly measured; the observed answer remains "
+    "recorded and J is unavailable. Training reward eligibility depends on the "
+    "collaboration gate; an inactive gate can leave the task reward defined",
+    "correct_but_evidence_independent": "answer correct and scored, but J_swap <= 0: the retrieved evidence did not "
+    "support the chosen answer more than its replacements",
+    "negligible_evidence_contrast": "answer correct and J_swap is positive but below the configured heuristic audit "
+    "threshold. This is not an established noise floor, does not make the bonus "
+    "zero and does not determine its effect on normalized training advantages",
+    "saturated_confidence": "the original and binding control probabilities are near saturation, where logit "
+    "transforms amplify probability perturbations. For linear J=S0-max(S1,S2,S3), "
+    "the bounds are S0-1 <= J <= S0; high S0 alone does not force a small contrast",
+    "positive_bonus_with_contested_control": "collaboration bonus is positive while the selector's own review left a control "
+    "contradicted or uncertain, so the probability gap may come from a bad control",
+    "low_confidence_correct": "correct answer whose normalized probability is near chance: plausibly a lucky "
+    "guess receiving a full answer reward",
+    "jswap_sign_unstable": "repeat scoring of the identical input changed the sign of J_swap, so the "
+    "collaboration term is numerically fragile here",
+    "unmeasured_jswap_rewarded": "collaboration reward is positive while J_swap was never measured; this should "
+    "be impossible and indicates a reward-assembly defect",
+    "rewarded_despite_format_violation": "total reward stayed positive although the contract carried format violations",
+    "budget_inflation": "a large retrieval budget was paid for without producing a positive J_swap",
+    "degenerate_local_evidence": "the policy's own local evidence region is near-trivial or near-whole-frame, "
+    "which avoids committing to a real localization",
+    "replay_error_above_tolerance": "sampled and recomputed log-probabilities disagree beyond tolerance, so the "
+    "logged reward may not belong to the sampling policy",
 }
 
 
@@ -117,8 +105,10 @@ def _observed_correct(extra, options=None):
 
 def _multi_review_roles(retrieval):
     reviews = retrieval.get("semantic_reviews") or {}
-    return ([name for name, row in reviews.items() if row.get("role_consistency") == "contradiction"],
-            list(retrieval.get("semantic_uncertainty_roles") or ()))
+    return (
+        [name for name, row in reviews.items() if row.get("role_consistency") == "contradiction"],
+        list(retrieval.get("semantic_uncertainty_roles") or ()),
+    )
 
 
 def _sanitize(value, _depth=0):
@@ -150,8 +140,9 @@ def _sanitize_messages(messages, local_image):
         parts = []
         for part in content or ():
             if isinstance(part, dict) and part.get("type") == "image":
-                parts.append({"type": "image", "source_path": str(local_image),
-                              "bytes_logged": False})
+                parts.append(
+                    {"type": "image", "source_path": str(local_image), "bytes_logged": False}
+                )
             else:
                 parts.append(_sanitize(part))
         rows.append({"role": message.get("role"), "content": parts})
@@ -178,8 +169,12 @@ def assess_quality(extra, episode_options=None):
     violations = reward.get("format_violations") or 0
     total = reward.get("reward")
 
-    if (multi and extra.get("contract_valid") and not extra.get("no_collaboration")
-            and retrieval.get("controls_valid") is False):
+    if (
+        multi
+        and extra.get("contract_valid")
+        and not extra.get("no_collaboration")
+        and retrieval.get("controls_valid") is False
+    ):
         flags.append("counterfactuals_unmeasured")
         evidence["controls_status"] = retrieval.get("controls_status")
         evidence["training_reward_measured"] = _finite(total)
@@ -200,8 +195,14 @@ def assess_quality(extra, episode_options=None):
             # or the collaboration channel's effect on group advantages.
             flags.append("negligible_evidence_contrast")
             evidence["negligible_threshold"] = NEGLIGIBLE_JSWAP
-    contradictions, uncertain = (_multi_review_roles(retrieval) if multi else
-        (retrieval.get("unresolved_control_contradictions"), retrieval.get("control_semantic_uncertainty_roles")))
+    contradictions, uncertain = (
+        _multi_review_roles(retrieval)
+        if multi
+        else (
+            retrieval.get("unresolved_control_contradictions"),
+            retrieval.get("control_semantic_uncertainty_roles"),
+        )
+    )
     contested = bool(contradictions) or bool(uncertain)
     if _finite(jswap) and jswap > 0 and contested:
         flags.append("positive_bonus_with_contested_control")
@@ -213,12 +214,18 @@ def assess_quality(extra, episode_options=None):
         # scoring noise by ~1/(p(1-p)), so the contrast may be numerical rather
         # than visual. This is a reliability caution, not a cap.
         competitor = (reward.get("collaboration_contrast") or {}).get("binding_probability")
-        logit_metric = (reward.get("collaboration_contrast") or {}).get("metric_selected") == "tanh_logit"
-        if (competitor is not None and (not multi or logit_metric)
-                and min(original[selected], competitor) >= SATURATION_PROBABILITY):
+        logit_metric = (reward.get("collaboration_contrast") or {}).get(
+            "metric_selected"
+        ) == "tanh_logit"
+        if (
+            competitor is not None
+            and (not multi or logit_metric)
+            and min(original[selected], competitor) >= SATURATION_PROBABILITY
+        ):
             flags.append("saturated_confidence")
             evidence["noise_amplification"] = round(
-                1.0 / max(original[selected] * (1.0 - original[selected]), 1e-12), 1)
+                1.0 / max(original[selected] * (1.0 - original[selected]), 1e-12), 1
+            )
     if correct and original and selected in original:
         count = len(original) or 1
         rest = sorted((v for k, v in original.items() if k != selected), reverse=True)
@@ -265,17 +272,34 @@ def assess_quality(extra, episode_options=None):
         reasons = [
             "positive evidence contrast below the configured heuristic audit threshold; "
             "this threshold is not an established noise floor and does not measure GRPO influence"
-            if flag == "negligible_evidence_contrast" else reason
-            for flag, reason in zip(flags, reasons)]
-    return {"flags": flags, "quality_score": round(max(0.0, score), 4),
-            "reasons": reasons,
-            "evidence": _sanitize(evidence), "heuristic": True,
-            "human_verified": False}
+            if flag == "negligible_evidence_contrast"
+            else reason
+            for flag, reason in zip(flags, reasons)
+        ]
+    return {
+        "flags": flags,
+        "quality_score": round(max(0.0, score), 4),
+        "reasons": reasons,
+        "evidence": _sanitize(evidence),
+        "heuristic": True,
+        "human_verified": False,
+    }
 
 
-def build_record(episode, extra, *, run_id, sample_id, group_id, actor_version,
-                 trajectory_reward=None, messages=None, optimizer_step=None,
-                 group_context=None, stage=None):
+def build_record(
+    episode,
+    extra,
+    *,
+    run_id,
+    sample_id,
+    group_id,
+    actor_version,
+    trajectory_reward=None,
+    messages=None,
+    optimizer_step=None,
+    group_context=None,
+    stage=None,
+):
     """Assemble one complete sample row from already-computed pipeline values."""
     reward = extra.get("reward") or {}
     contract = extra.get("contract")
@@ -291,39 +315,52 @@ def build_record(episode, extra, *, run_id, sample_id, group_id, actor_version,
     }
     if multi:
         # Missing counterfactuals are unavailable observations, not zero terms.
-        components = {name: (None if reward.get(name) is None else
-            (-reward[name] if name.endswith("penalty") else reward[name]))
-            for name in components}
+        components = {
+            name: (
+                None
+                if reward.get(name) is None
+                else (-reward[name] if name.endswith("penalty") else reward[name])
+            )
+            for name in components
+        }
     quality = assess_quality(extra, options)
     verifier = {
         "contract_format": {
-            "name": "contract_schema_validator", "passed": valid,
+            "name": "contract_schema_validator",
+            "passed": valid,
             "violation_count": reward.get("format_violations"),
-            "violations": extra.get("error") if not valid else None},
+            "violations": extra.get("error") if not valid else None,
+        },
         "answer_match": {
             "name": "gold_label_exact_match",
             "passed": observed_correct,
-            "predicted": extra.get("answer"), "expected": extra.get("target"),
-            "predicted_is_legal_option": extra.get("answer") in options if options else None},
+            "predicted": extra.get("answer"),
+            "expected": extra.get("target"),
+            "predicted_is_legal_option": extra.get("answer") in options if options else None,
+        },
         "evidence_contrast": {
             "name": "four_condition_probability_contrast",
             "status": reward.get("counterfactual_status"),
             "executed": reward.get("counterfactual_status") == "computed",
             "Jswap": reward.get("Jswap"),
-            "passed": (None if not _finite(reward.get("Jswap"))
-                       else bool(reward.get("Jswap") > 0)),
-            "skip_reason": extra.get("replacement_status")},
+            "passed": (None if not _finite(reward.get("Jswap")) else bool(reward.get("Jswap") > 0)),
+            "skip_reason": extra.get("replacement_status"),
+        },
         "necessity_gate": {
             "name": "human_needs_collaboration_label",
             "needs_collaboration": reward.get("needs_collaboration"),
-            "bonus_eligible": reward.get("collaboration_bonus_eligible")},
+            "bonus_eligible": reward.get("collaboration_bonus_eligible"),
+        },
         "selector_review": {
             "name": "answer_blind_control_review",
             "unresolved_contradictions": (extra.get("retrieval") or {}).get(
-                "unresolved_control_contradictions"),
+                "unresolved_control_contradictions"
+            ),
             "uncertain_roles": (extra.get("retrieval") or {}).get(
-                "control_semantic_uncertainty_roles"),
-            "semantic_certificate": False},
+                "control_semantic_uncertainty_roles"
+            ),
+            "semantic_certificate": False,
+        },
     }
     passed = bool(valid and observed_correct)
     record = {
@@ -342,8 +379,10 @@ def build_record(episode, extra, *, run_id, sample_id, group_id, actor_version,
             "question": getattr(episode, "question", None),
             "options": options,
             "local_image": str(getattr(episode, "local_image", "")),
-            "collaborators": [{"id": view.id, "description": view.description}
-                              for view in getattr(episode, "collaborators", ()) or ()],
+            "collaborators": [
+                {"id": view.id, "description": view.description}
+                for view in getattr(episode, "collaborators", ()) or ()
+            ],
             "messages": _sanitize_messages(messages, getattr(episode, "local_image", "")),
             "options_visible_at_request_time": False,
         },
@@ -364,11 +403,19 @@ def build_record(episode, extra, *, run_id, sample_id, group_id, actor_version,
         "verifier": verifier,
         "verification": {
             "passed": passed,
-            "result": ("correct" if passed else
-                       "malformed_contract" if not valid else
-                       "invalid_answer" if extra.get("answer") not in options else "incorrect"),
-            "gated_terms": {"correctness_gate": observed_correct,
-                            "necessity_gate": reward.get("collaboration_gate")},
+            "result": (
+                "correct"
+                if passed
+                else "malformed_contract"
+                if not valid
+                else "invalid_answer"
+                if extra.get("answer") not in options
+                else "incorrect"
+            ),
+            "gated_terms": {
+                "correctness_gate": observed_correct,
+                "necessity_gate": reward.get("collaboration_gate"),
+            },
         },
         "reward": {
             "total": reward.get("reward", trajectory_reward),
@@ -393,60 +440,79 @@ def build_record(episode, extra, *, run_id, sample_id, group_id, actor_version,
         "quality": quality,
         "audit": {"high_reward_low_quality": False, "flag_count": len(quality["flags"])},
         "artifacts": {"region_folder": (extra.get("retrieval") or {}).get("region_folder")},
-        "cost": {"retrieval_calls": extra.get("retrieval_calls"),
-                 "score_calls": extra.get("score_calls"),
-                 "timings": _sanitize(extra.get("timings"))},
+        "cost": {
+            "retrieval_calls": extra.get("retrieval_calls"),
+            "score_calls": extra.get("score_calls"),
+            "timings": _sanitize(extra.get("timings")),
+        },
     }
     if multi:
         retrieval = extra.get("retrieval") or {}
         contradictions, uncertain = _multi_review_roles(retrieval)
         record["protocol"] = extra.get("protocol", "multi_v2")
-        record["training"] = {"eligible": bool(extra.get("training_eligible")),
+        record["training"] = {
+            "eligible": bool(extra.get("training_eligible")),
             "reward_measured": _finite(reward.get("reward")),
-            "unavailable_reason": None if _finite(reward.get("reward")) else extra.get("replacement_status")}
-        record["evidence"] = {"local_ids": retrieval.get("local_ids"),
+            "unavailable_reason": None
+            if _finite(reward.get("reward"))
+            else extra.get("replacement_status"),
+        }
+        record["evidence"] = {
+            "local_ids": retrieval.get("local_ids"),
             "raw_local_evidence": _sanitize(extra.get("raw_local_evidence")),
             "effective_local_evidence": _sanitize(extra.get("effective_local_evidence")),
             "local_evidence_truncation": _sanitize(extra.get("local_evidence_truncation")),
             "pixel_controls_valid": extra.get("pixel_controls_valid"),
             "scores_complete": extra.get("scores_complete"),
-            "local_boxes": retrieval.get("local_boxes"), "local_cells": retrieval.get("local_cells"),
+            "local_boxes": retrieval.get("local_boxes"),
+            "local_cells": retrieval.get("local_cells"),
             "local_crop_count": extra.get("local_crop_count"),
             "answer_image_count": extra.get("answer_image_count"),
             "no_collaboration": extra.get("no_collaboration"),
             "original_local_paths": retrieval.get("original_local_paths"),
             "original_remote_path": retrieval.get("original_remote_path"),
             "condition_paths": _sanitize(retrieval.get("condition_paths")),
-            "pixel_audit": _sanitize(retrieval.get("pixel_audit"))}
+            "pixel_audit": _sanitize(retrieval.get("pixel_audit")),
+        }
         record["verifier"]["selector_review"].update(
-            unresolved_contradictions=contradictions, uncertain_roles=uncertain,
+            unresolved_contradictions=contradictions,
+            uncertain_roles=uncertain,
             controls_valid=retrieval.get("controls_valid"),
-            reviews=_sanitize(retrieval.get("semantic_reviews")))
+            reviews=_sanitize(retrieval.get("semantic_reviews")),
+        )
     if extra.get("local_image_layout") is not None:
         record.setdefault("evidence", {}).update(
             local_crop_count=extra.get("local_crop_count"),
             local_image_count=extra.get("local_image_count"),
             local_image_layout=extra.get("local_image_layout"),
             answer_image_count=extra.get("answer_image_count"),
-            answer_input_images=_sanitize(extra.get("answer_input_images")))
+            answer_input_images=_sanitize(extra.get("answer_input_images")),
+        )
     return record
 
 
 def _index_row(record):
     reward = record["reward"]
-    return {"sample_id": record["sample_id"], "run_id": record["run_id"],
-            "episode_id": record["episode_id"], "group_id": record["group_id"],
-            "split": record["split"], "policy_version": record["policy_version"],
-            "optimizer_step": record["optimizer_step"],
-            "reward_total": reward["total"], "Jswap": reward["Jswap"],
-            "budget": reward["budget"], "remote_blocks": reward["remote_blocks"],
-            "answer_correct": record["verifier"]["answer_match"]["passed"],
-            "contract_valid": record["verifier"]["contract_format"]["passed"],
-            "verification_passed": record["verification"]["passed"],
-            "verification_result": record["verification"]["result"],
-            "quality_score": record["quality"]["quality_score"],
-            "flags": record["quality"]["flags"],
-            "high_reward_low_quality": record["audit"]["high_reward_low_quality"]}
+    return {
+        "sample_id": record["sample_id"],
+        "run_id": record["run_id"],
+        "episode_id": record["episode_id"],
+        "group_id": record["group_id"],
+        "split": record["split"],
+        "policy_version": record["policy_version"],
+        "optimizer_step": record["optimizer_step"],
+        "reward_total": reward["total"],
+        "Jswap": reward["Jswap"],
+        "budget": reward["budget"],
+        "remote_blocks": reward["remote_blocks"],
+        "answer_correct": record["verifier"]["answer_match"]["passed"],
+        "contract_valid": record["verifier"]["contract_format"]["passed"],
+        "verification_passed": record["verification"]["passed"],
+        "verification_result": record["verification"]["result"],
+        "quality_score": record["quality"]["quality_score"],
+        "flags": record["quality"]["flags"],
+        "high_reward_low_quality": record["audit"]["high_reward_low_quality"],
+    }
 
 
 def _append(path, row):
@@ -479,8 +545,10 @@ class SampleLogger:
             high = bool(record["verifier"]["answer_match"]["passed"])
         else:
             high = _finite(reward) and reward >= self.high_reward
-        return high and (bool(record["quality"]["flags"])
-                         or record["quality"]["quality_score"] < self.quality_threshold)
+        return high and (
+            bool(record["quality"]["flags"])
+            or record["quality"]["quality_score"] < self.quality_threshold
+        )
 
     def write(self, record):
         record["audit"]["high_reward_low_quality"] = self._is_audit(record)
@@ -489,46 +557,75 @@ class SampleLogger:
         self.counts["written"] += 1
         if record["audit"]["high_reward_low_quality"]:
             self.counts["audit"] += 1
-            _append(self.root / "audit-queue.jsonl", {
-                **_index_row(record),
-                "reasons": record["quality"]["reasons"],
-                "evidence": record["quality"]["evidence"],
-                "question": record["prompt"]["question"],
-                "reasoning_trace": record["reasoning_trace"]["raw"],
-                "final_answer": record["final_answer"]["raw"],
-                "reward_components": record["reward"]["components"],
-                "review_status": "pending_human_audit"})
+            _append(
+                self.root / "audit-queue.jsonl",
+                {
+                    **_index_row(record),
+                    "reasons": record["quality"]["reasons"],
+                    "evidence": record["quality"]["evidence"],
+                    "question": record["prompt"]["question"],
+                    "reasoning_trace": record["reasoning_trace"]["raw"],
+                    "final_answer": record["final_answer"]["raw"],
+                    "reward_components": record["reward"]["components"],
+                    "review_status": "pending_human_audit",
+                },
+            )
         return record
 
     def log_rollout(self, episode, extra, **fields):
         try:
             return self.write(build_record(episode, extra, run_id=self.run_id, **fields))
-        except Exception as error:                     # logging must not stop training
+        except Exception as error:  # logging must not stop training
             self.counts["errors"] += 1
-            _append(self.root / "sample-log-errors.jsonl",
-                    {"logged_at": time.time(), "sample_id": fields.get("sample_id"),
-                     "error_type": type(error).__name__, "error": str(error)})
+            _append(
+                self.root / "sample-log-errors.jsonl",
+                {
+                    "logged_at": time.time(),
+                    "sample_id": fields.get("sample_id"),
+                    "error_type": type(error).__name__,
+                    "error": str(error),
+                },
+            )
             return None
 
     def log_group(self, group_id, episode_id, rewards, advantages, std, selected, **fields):
         try:
-            _append(self.root / "groups.jsonl", {
-                "schema": SCHEMA, "logged_at": time.time(), "run_id": self.run_id,
-                "group_id": group_id, "episode_id": episode_id,
-                "rewards": list(rewards), "advantages": list(advantages),
-                "sample_reward_std": std, "selected_for_update": bool(selected),
-                "zero_variance_skipped": not selected, **_sanitize(fields)})
+            _append(
+                self.root / "groups.jsonl",
+                {
+                    "schema": SCHEMA,
+                    "logged_at": time.time(),
+                    "run_id": self.run_id,
+                    "group_id": group_id,
+                    "episode_id": episode_id,
+                    "rewards": list(rewards),
+                    "advantages": list(advantages),
+                    "sample_reward_std": std,
+                    "selected_for_update": bool(selected),
+                    "zero_variance_skipped": not selected,
+                    **_sanitize(fields),
+                },
+            )
         except Exception:
             self.counts["errors"] += 1
 
     def summary(self):
-        row = {"schema": SCHEMA, "run_id": self.run_id, "counts": dict(self.counts),
-               "high_reward_threshold": self.high_reward,
-               "quality_threshold": self.quality_threshold,
-               "files": {"samples": "samples.jsonl", "index": "samples-index.jsonl",
-                         "audit_queue": "audit-queue.jsonl", "groups": "groups.jsonl"}}
+        row = {
+            "schema": SCHEMA,
+            "run_id": self.run_id,
+            "counts": dict(self.counts),
+            "high_reward_threshold": self.high_reward,
+            "quality_threshold": self.quality_threshold,
+            "files": {
+                "samples": "samples.jsonl",
+                "index": "samples-index.jsonl",
+                "audit_queue": "audit-queue.jsonl",
+                "groups": "groups.jsonl",
+            },
+        }
         (self.root / "sample-log-summary.json").write_text(
-            json.dumps(row, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            json.dumps(row, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
         return row
 
 
@@ -563,17 +660,31 @@ def _load(run, name):
     return rows
 
 
-def query(run, *, split=None, min_reward=None, max_reward=None, max_quality=None,
-          flag=None, episode=None, result=None, audit_only=False, correct=None):
+def query(
+    run,
+    *,
+    split=None,
+    min_reward=None,
+    max_reward=None,
+    max_quality=None,
+    flag=None,
+    episode=None,
+    result=None,
+    audit_only=False,
+    correct=None,
+):
     rows = _load(run, "samples-index.jsonl")
+
     def keep(row):
         if split and row.get("split") != split:
             return False
-        if min_reward is not None and not (_finite(row.get("reward_total"))
-                                           and row["reward_total"] >= min_reward):
+        if min_reward is not None and not (
+            _finite(row.get("reward_total")) and row["reward_total"] >= min_reward
+        ):
             return False
-        if max_reward is not None and not (_finite(row.get("reward_total"))
-                                           and row["reward_total"] <= max_reward):
+        if max_reward is not None and not (
+            _finite(row.get("reward_total")) and row["reward_total"] <= max_reward
+        ):
             return False
         if max_quality is not None and row.get("quality_score", 1.0) > max_quality:
             return False
@@ -588,6 +699,7 @@ def query(run, *, split=None, min_reward=None, max_reward=None, max_quality=None
         if audit_only and not row.get("high_reward_low_quality"):
             return False
         return True
+
     return [row for row in rows if keep(row)]
 
 
@@ -605,30 +717,50 @@ def main(argv=None):
     parser.add_argument("--max-quality", type=float)
     parser.add_argument("--flag", choices=sorted(FLAG_WEIGHTS))
     parser.add_argument("--episode")
-    parser.add_argument("--result", choices=("correct", "incorrect", "invalid_answer",
-                                             "malformed_contract"))
+    parser.add_argument(
+        "--result", choices=("correct", "incorrect", "invalid_answer", "malformed_contract")
+    )
     parser.add_argument("--correct", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--audit", action="store_true",
-                        help="only samples marked high reward with low answer quality")
+    parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="only samples marked high reward with low answer quality",
+    )
     parser.add_argument("--full", action="store_true", help="print complete traces, not the index")
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--flag-counts", action="store_true")
     args = parser.parse_args(argv)
-    rows = query(args.run, split=args.split, min_reward=args.min_reward,
-                 max_reward=args.max_reward, max_quality=args.max_quality, flag=args.flag,
-                 episode=args.episode, result=args.result, audit_only=args.audit,
-                 correct=args.correct)
+    rows = query(
+        args.run,
+        split=args.split,
+        min_reward=args.min_reward,
+        max_reward=args.max_reward,
+        max_quality=args.max_quality,
+        flag=args.flag,
+        episode=args.episode,
+        result=args.result,
+        audit_only=args.audit,
+        correct=args.correct,
+    )
     if args.flag_counts:
         counts = {}
         for row in rows:
             for name in row.get("flags") or ():
                 counts[name] = counts.get(name, 0) + 1
-        print(json.dumps({"matched": len(rows), "flag_counts": counts,
-                          "reasons": {k: FLAG_REASONS[k] for k in counts}},
-                         indent=2, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "matched": len(rows),
+                    "flag_counts": counts,
+                    "reasons": {k: FLAG_REASONS[k] for k in counts},
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
         return 0
     rows.sort(key=lambda row: (-(row.get("reward_total") or 0), row.get("quality_score", 1.0)))
-    rows = rows[:args.limit]
+    rows = rows[: args.limit]
     if args.full:
         for record in fetch(args.run, [row["sample_id"] for row in rows]):
             print(json.dumps(record, indent=2, ensure_ascii=False))

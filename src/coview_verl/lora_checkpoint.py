@@ -4,6 +4,7 @@ Optimizer, scheduler, RNG and dataloader serialization stay upstream. Restored
 workers first construct the fixed original base. Historical full model payloads
 retain their original strict load behavior.
 """
+
 from collections.abc import Mapping
 from contextlib import contextmanager
 
@@ -28,7 +29,9 @@ def adapter_parameters(model):
                 raise ValueError("duplicate adapter parameter name")
             result[name] = parameter
         elif parameter.requires_grad:
-            raise ValueError("LoRA-only checkpoints require every non-adapter parameter to be frozen")
+            raise ValueError(
+                "LoRA-only checkpoints require every non-adapter parameter to be frozen"
+            )
     if not result:
         raise ValueError("LoRA-only checkpoint has no adapter parameters")
     return result
@@ -40,7 +43,9 @@ def validate_adapter_state(state, parameters):
     for name, value in state.items():
         parameter = parameters[name]
         if tuple(value.shape) != tuple(parameter.shape) or value.dtype != parameter.dtype:
-            raise ValueError("checkpoint adapter shape or dtype differs from the declared model: " + name)
+            raise ValueError(
+                "checkpoint adapter shape or dtype differs from the declared model: " + name
+            )
 
 
 def filter_adapter_state(state, parameters):
@@ -65,18 +70,30 @@ def lora_model_checkpoint_scope(model, *, mode, base_model_path):
     if mode not in {"save", "load"} or not isinstance(base_model_path, str) or not base_model_path:
         raise ValueError("checkpoint mode and fixed original base path are required")
     parameters = adapter_parameters(model)
-    receipt = {"mode": mode, "base_model_path": base_model_path,
-        "model_payload": None, "adapter_parameter_count": len(parameters),
-        "optimizer_rng_cursor_unchanged": True, "instance_scope_restored": False}
+    receipt = {
+        "mode": mode,
+        "base_model_path": base_model_path,
+        "model_payload": None,
+        "adapter_parameter_count": len(parameters),
+        "optimizer_rng_cursor_unchanged": True,
+        "instance_scope_restored": False,
+    }
     if mode == "save":
+
         def filter_hook(module, state, prefix, metadata):
             if prefix:
                 raise ValueError("LoRA checkpoint filtering must run at the model root")
             total = len(state)
             filter_adapter_state(state, parameters)
-            receipt.update(model_payload="lora_only", saved_model_keys=sorted(state),
-                saved_model_tensor_count=len(state), omitted_frozen_keys=total-len(state),
-                saved_model_bytes=sum(value.numel()*value.element_size() for value in state.values()))
+            receipt.update(
+                model_payload="lora_only",
+                saved_model_keys=sorted(state),
+                saved_model_tensor_count=len(state),
+                omitted_frozen_keys=total - len(state),
+                saved_model_bytes=sum(
+                    value.numel() * value.element_size() for value in state.values()
+                ),
+            )
 
         handle = model.register_state_dict_post_hook(filter_hook)
         try:
@@ -101,8 +118,11 @@ def lora_model_checkpoint_scope(model, *, mode, base_model_path):
         result = original_load(state, strict=False, assign=False)
         if result.unexpected_keys or any(is_adapter_key(key) for key in result.missing_keys):
             raise ValueError("LoRA restore left missing or unexpected adapter keys")
-        receipt.update(loaded_model_keys=sorted(state),
-            loaded_model_tensor_count=len(state), frozen_base_keys_retained=len(result.missing_keys))
+        receipt.update(
+            loaded_model_keys=sorted(state),
+            loaded_model_tensor_count=len(state),
+            frozen_base_keys_retained=len(result.missing_keys),
+        )
         return result
 
     model.load_state_dict = load

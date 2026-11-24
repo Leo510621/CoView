@@ -1,4 +1,5 @@
 """CPU tests: each training step must read exactly its own schedule visits."""
+
 import json
 from pathlib import Path
 import sys
@@ -6,22 +7,26 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-try:
-    import numpy as np
-    from omegaconf import OmegaConf
-    from coview_verl.main import CoViewTrainer
-except ImportError:
-    CoViewTrainer = None
+import numpy as np
 
 
-@unittest.skipIf(CoViewTrainer is None, "needs ray and the pinned verl")
+@pytest.mark.integration(verl=True, packages=("ray", "omegaconf"))
 class TrainCursorTests(unittest.TestCase):
     def trainer(self, step):
+        from omegaconf import OmegaConf
+        from coview_verl.main import CoViewTrainer
+
         trainer = object.__new__(CoViewTrainer)
         self.root = Path(tempfile.mkdtemp())
-        trainer.config = OmegaConf.create({"data": {"train_batch_size": 2},
-                                           "actor_rollout_ref": {"coview": {"output_root": str(self.root)}}})
+        trainer.config = OmegaConf.create(
+            {
+                "data": {"train_batch_size": 2},
+                "actor_rollout_ref": {"coview": {"output_root": str(self.root)}},
+            }
+        )
         trainer.global_steps = step
         return trainer
 
@@ -32,8 +37,10 @@ class TrainCursorTests(unittest.TestCase):
     def test_step_reads_the_next_contiguous_visits_and_records_them(self):
         self.trainer(3)._check_train_cursor(self.batch([4, 5]))
         event = json.loads((self.root / "trainer-events.jsonl").read_text())
-        self.assertEqual((event["event"], event["global_step"], event["first_visit"], event["last_visit"]),
-                         ("train_batch_cursor", 3, 4, 5))
+        self.assertEqual(
+            (event["event"], event["global_step"], event["first_visit"], event["last_visit"]),
+            ("train_batch_cursor", 3, 4, 5),
+        )
 
     def test_a_replayed_or_skipped_batch_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "expected 4..5"):

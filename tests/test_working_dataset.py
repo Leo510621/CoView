@@ -1,11 +1,15 @@
 """Synthetic manifest-only tests; no model, API, optimizer, or real-data claims."""
+
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from api_pipeline.working_dataset import (
-    DatasetIntegrationError, audit_working_dataset, integrate_dataset, record_blocker,
+    DatasetIntegrationError,
+    audit_working_dataset,
+    integrate_dataset,
+    record_blocker,
 )
 
 
@@ -24,17 +28,28 @@ class WorkingDatasetTests(unittest.TestCase):
             # Bytes are synthetic placeholders: this suite only checks metadata.
             (self.source / local).write_bytes(b"synthetic local bytes" + bytes([index]))
             (self.source / remote).write_bytes(b"synthetic remote bytes" + bytes([index]))
-            self.rows.append({"episode_id": f"synthetic-{index}", "question": "Which bay contains the forklift?",
-                              "local_image": local,
-                              "collaborators": [{"id": "other", "description": "Another loading-bay view.", "image": remote}],
-                              "options": {"A": "Bay one", "B": "Bay two"}, "answer": "A",
-                              "source_group": f"synthetic-source-{index}", "split": split,
-                              "annotations": {"needs_collaboration": index % 2}})
+            self.rows.append(
+                {
+                    "episode_id": f"synthetic-{index}",
+                    "question": "Which bay contains the forklift?",
+                    "local_image": local,
+                    "collaborators": [
+                        {"id": "other", "description": "Another loading-bay view.", "image": remote}
+                    ],
+                    "options": {"A": "Bay one", "B": "Bay two"},
+                    "answer": "A",
+                    "source_group": f"synthetic-source-{index}",
+                    "split": split,
+                    "annotations": {"needs_collaboration": index % 2},
+                }
+            )
         self.save()
 
     def save(self):
         self.manifest = self.source / "episodes.jsonl"
-        self.manifest.write_text("".join(json.dumps(row) + "\n" for row in self.rows), encoding="utf-8")
+        self.manifest.write_text(
+            "".join(json.dumps(row) + "\n" for row in self.rows), encoding="utf-8"
+        )
 
     def integrate(self, **kwargs):
         return integrate_dataset(self.source, self.working, expected_counts=self.expected, **kwargs)
@@ -46,7 +61,9 @@ class WorkingDatasetTests(unittest.TestCase):
         self.assertEqual(receipt["counts"], self.expected)
         self.assertEqual(self.manifest.read_text(), original)
         self.assertEqual(receipt["training_episodes_with_legal_metadata_donors"], 2)
-        copied = [json.loads(line) for line in (self.working / "episodes.jsonl").read_text().splitlines()]
+        copied = [
+            json.loads(line) for line in (self.working / "episodes.jsonl").read_text().splitlines()
+        ]
         self.assertEqual(copied[0]["question"], self.rows[0]["question"])
         self.assertEqual(copied[0]["options"], self.rows[0]["options"])
         self.assertEqual(copied[0]["local_image"], str((self.source / "local-0.jpg").resolve()))
@@ -59,7 +76,10 @@ class WorkingDatasetTests(unittest.TestCase):
             self.assertNotEqual(Path(source).stat().st_ino, Path(destination).stat().st_ino)
             self.assertEqual(Path(destination).stat().st_nlink, 1)
             self.assertEqual(Path(source).read_bytes(), Path(destination).read_bytes())
-        self.assertEqual(audit_working_dataset(self.working, expected_counts=self.expected)["counts"], self.expected)
+        self.assertEqual(
+            audit_working_dataset(self.working, expected_counts=self.expected)["counts"],
+            self.expected,
+        )
 
     def test_missing_labels_are_not_invented(self):
         self.rows[0]["annotations"] = {}
@@ -108,7 +128,9 @@ class WorkingDatasetTests(unittest.TestCase):
         with self.assertRaisesRegex(DatasetIntegrationError, "canonical schema"):
             self.integrate()
         with self.assertRaisesRegex(DatasetIntegrationError, "non-nested"):
-            integrate_dataset(self.source, self.source / "current dataset", expected_counts=self.expected)
+            integrate_dataset(
+                self.source, self.source / "current dataset", expected_counts=self.expected
+            )
 
     def test_missing_source_creates_only_explicit_blocked_record(self):
         absent = self.root / "unavailable immutable source"
@@ -118,7 +140,9 @@ class WorkingDatasetTests(unittest.TestCase):
         self.assertFalse((self.working / "integration-receipt.json").exists())
 
     def test_success_replaces_an_owned_stale_blocker(self):
-        record_blocker(self.source, self.working, DatasetIntegrationError("earlier synthetic blocker"))
+        record_blocker(
+            self.source, self.working, DatasetIntegrationError("earlier synthetic blocker")
+        )
         self.integrate()
         self.assertFalse((self.working / "integration-blocked.json").exists())
         self.assertTrue((self.working / "integration-receipt.json").is_file())

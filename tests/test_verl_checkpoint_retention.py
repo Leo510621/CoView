@@ -1,11 +1,15 @@
 """Filesystem-only lifecycle checks; no torch, GPU, API or real checkpoints."""
+
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from coview_verl.checkpoint_retention import (
-    REQUIRED_FILES, RETIRABLE_FILES, RETIREMENT_FILE, retain_complete_checkpoints,
+    REQUIRED_FILES,
+    RETIRABLE_FILES,
+    RETIREMENT_FILE,
+    retain_complete_checkpoints,
 )
 
 
@@ -33,28 +37,51 @@ class RetentionTests(unittest.TestCase):
             path.write_bytes((str(step) + ":" + name).encode())
         (folder / "actor" / "lightweight-config.json").write_text('{"test": true}')
         if complete:
-            self.append("framework.jsonl", {
-                "event": "official_checkpoint_saved", "path": str(folder / "actor"),
-                "optimizer_steps": step if optimizer_steps is None else optimizer_steps,
-                "adapter_export_exact": True,
-                "checkpoint_runtime": {"clone_failures": [], "contexts": [{"export_all_tensors_cpu": True}]},
-            })
-            self.append("trainer-events.jsonl", {
-                "event": "official_checkpoint_complete", "global_step": step,
-                "checkpoint": str(folder), "files": list(REQUIRED_FILES) + ["actor/lightweight-config.json"],
-            })
+            self.append(
+                "framework.jsonl",
+                {
+                    "event": "official_checkpoint_saved",
+                    "path": str(folder / "actor"),
+                    "optimizer_steps": step if optimizer_steps is None else optimizer_steps,
+                    "adapter_export_exact": True,
+                    "checkpoint_runtime": {
+                        "clone_failures": [],
+                        "contexts": [{"export_all_tensors_cpu": True}],
+                    },
+                },
+            )
+            self.append(
+                "trainer-events.jsonl",
+                {
+                    "event": "official_checkpoint_complete",
+                    "global_step": step,
+                    "checkpoint": str(folder),
+                    "files": list(REQUIRED_FILES) + ["actor/lightweight-config.json"],
+                },
+            )
         return folder
 
     def retain(self, current):
         return retain_complete_checkpoints(self.root, self.checkpoints, current)
 
     def gate(self):
-        (self.root / "migration-gate.json").write_text(json.dumps({
-            "decision": "pass", "restore_and_generation": {"loaded_optimizer_steps": 1},
-            "updates": [{"optimizer_steps": step,
-                         "checkpoint": {"checkpoint": str(self.checkpoints / f"global_step_{step}")}}
-                        for step in (1, 2)],
-        }))
+        (self.root / "migration-gate.json").write_text(
+            json.dumps(
+                {
+                    "decision": "pass",
+                    "restore_and_generation": {"loaded_optimizer_steps": 1},
+                    "updates": [
+                        {
+                            "optimizer_steps": step,
+                            "checkpoint": {
+                                "checkpoint": str(self.checkpoints / f"global_step_{step}")
+                            },
+                        }
+                        for step in (1, 2)
+                    ],
+                }
+            )
+        )
 
     def assert_complete(self, folder):
         self.assertTrue(all((folder / name).is_file() for name in REQUIRED_FILES))
@@ -106,10 +133,15 @@ class RetentionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empty"):
             self.retain(two)
         target.write_bytes(b"optimizer")
-        self.append("framework.jsonl", {
-            "event": "official_checkpoint_saved", "path": str(two / "actor"),
-            "optimizer_steps": 2, "adapter_export_exact": False,
-        })
+        self.append(
+            "framework.jsonl",
+            {
+                "event": "official_checkpoint_saved",
+                "path": str(two / "actor"),
+                "optimizer_steps": 2,
+                "adapter_export_exact": False,
+            },
+        )
         with self.assertRaisesRegex(ValueError, "validated"):
             self.retain(two)
         self.assert_complete(zero)
@@ -151,8 +183,15 @@ class RetentionTests(unittest.TestCase):
         parent.mkdir(parents=True)
         source = parent / "model.pt"
         source.write_bytes(b"parent-runtime")
-        self.append("trainer-events.jsonl", {"event": "official_checkpoint_complete",
-            "global_step": 0, "checkpoint": str(parent), "files": ["model.pt"]})
+        self.append(
+            "trainer-events.jsonl",
+            {
+                "event": "official_checkpoint_complete",
+                "global_step": 0,
+                "checkpoint": str(parent),
+                "files": ["model.pt"],
+            },
+        )
         failed = self.checkpoint(999, complete=False)
         zero, one, two = (self.checkpoint(step) for step in range(3))
         self.retain(two)

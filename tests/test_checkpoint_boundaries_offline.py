@@ -3,6 +3,7 @@
 The injected update callback changes an integer actor label only. Fake optimizer
 state is constructed directly; neither optimizer.step nor production updates run.
 """
+
 import asyncio
 from copy import deepcopy
 import json
@@ -19,7 +20,7 @@ from api_pipeline.common import SelectorOperationalError
 
 class FakeModel:
     def __init__(self):
-        self.adapter = torch.nn.Parameter(torch.tensor([1., 2.]))
+        self.adapter = torch.nn.Parameter(torch.tensor([1.0, 2.0]))
 
     def named_parameters(self):
         return [("adapter", self.adapter)]
@@ -27,18 +28,31 @@ class FakeModel:
 
 class FakeOptimizer:
     def __init__(self, model, step=0):
-        self.param_groups = [{"params": [model.adapter], "lr": .001}]
-        self.state = {} if step == 0 else {model.adapter: {
-            "step": torch.tensor(float(step)), "exp_avg": torch.tensor([.1, .2]),
-            "exp_avg_sq": torch.tensor([.01, .04])}}
+        self.param_groups = [{"params": [model.adapter], "lr": 0.001}]
+        self.state = (
+            {}
+            if step == 0
+            else {
+                model.adapter: {
+                    "step": torch.tensor(float(step)),
+                    "exp_avg": torch.tensor([0.1, 0.2]),
+                    "exp_avg_sq": torch.tensor([0.01, 0.04]),
+                }
+            }
+        )
 
     def state_dict(self):
-        return {"param_groups": [{"params": [0], "lr": .001}],
-            "state": {0: deepcopy(next(iter(self.state.values())))} if self.state else {}}
+        return {
+            "param_groups": [{"params": [0], "lr": 0.001}],
+            "state": {0: deepcopy(next(iter(self.state.values())))} if self.state else {},
+        }
 
     def load_state_dict(self, value):
-        self.state = ({self.param_groups[0]["params"][0]: deepcopy(value["state"][0])}
-                      if value["state"] else {})
+        self.state = (
+            {self.param_groups[0]["params"][0]: deepcopy(value["state"][0])}
+            if value["state"]
+            else {}
+        )
 
     def step(self, *args, **kwargs):
         raise AssertionError("Optimizer execution is forbidden in these offline checks")
@@ -48,6 +62,7 @@ class FakeOptimizer:
 def forbid_training_or_gpu(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("Production update/model/GPU execution is forbidden")
+
     monkeypatch.setattr(qwen_runtime, "update_grpo", forbidden)
     monkeypatch.setattr(qwen_runtime, "make_model", forbidden)
     monkeypatch.setattr(hardware, "memory_metrics", lambda: [])
@@ -57,10 +72,19 @@ def forbid_training_or_gpu(monkeypatch):
 
 
 def cursor(step=1):
-    return {"updates": step, "actor_version": step, "epoch": 0, "position": step,
-        "order": ["q0", "q1"], "questions_seen": step, "groups_sampled": step,
-        "zero_variance_groups": 0, "skipped_questions": 0,
-        "nonzero_change_steps": step, "zero_change_steps": 0}
+    return {
+        "updates": step,
+        "actor_version": step,
+        "epoch": 0,
+        "position": step,
+        "order": ["q0", "q1"],
+        "questions_seen": step,
+        "groups_sampled": step,
+        "zero_variance_groups": 0,
+        "skipped_questions": 0,
+        "nonzero_change_steps": step,
+        "zero_change_steps": 0,
+    }
 
 
 def fake_adapter_writer(model, processor, path):
@@ -68,7 +92,7 @@ def fake_adapter_writer(model, processor, path):
     torch.save({"adapter": model.adapter.detach().clone()}, path / "trainable-state.pt")
     (path / "adapter_model.safetensors").write_bytes(b"offline-placeholder-only")
     (path / "adapter_config.json").write_text('{"r": 1}')
-    (path / "processor.json").write_text('{}')
+    (path / "processor.json").write_text("{}")
 
 
 def test_atomic_complete_checkpoint_round_trip_without_optimizer_execution(tmp_path, monkeypatch):
@@ -82,37 +106,58 @@ def test_atomic_complete_checkpoint_round_trip_without_optimizer_execution(tmp_p
     marker = json.loads((path / "trainer-state.json").read_text())
     assert marker["checkpoint_complete"] is True
     assert marker["publication"] == "atomic_directory_rename"
-    assert set(marker["file_sizes"]) == {"trainable-state.pt", "adapter_model.safetensors",
-        "adapter_config.json", "processor.json", "trainer-runtime.pt"}
+    assert set(marker["file_sizes"]) == {
+        "trainable-state.pt",
+        "adapter_model.safetensors",
+        "adapter_config.json",
+        "processor.json",
+        "trainer-runtime.pt",
+    }
     assert not list(tmp_path.glob("*.incomplete"))
     assert json.loads((tmp_path / "latest-checkpoint.json").read_text())["cursor"] == state
     restored_optimizer = FakeOptimizer(model)
-    restored = trainer.load_resume(path, compatibility, model, restored_optimizer,
-        trainer.LoopConfig(max_updates=2, group_size=4))
+    restored = trainer.load_resume(
+        path,
+        compatibility,
+        model,
+        restored_optimizer,
+        trainer.LoopConfig(max_updates=2, group_size=4),
+    )
     assert restored["cursor"] == state
     assert restored["sampler_rng_state"] == sampler.getstate()
     assert restored["restoration_audit"]["new_optimizer_steps"] == 0
     assert float(restored_optimizer.state[model.adapter]["step"]) == 1
-    assert torch.equal(restored_optimizer.state[model.adapter]["exp_avg"], torch.tensor([.1, .2]))
+    assert torch.equal(restored_optimizer.state[model.adapter]["exp_avg"], torch.tensor([0.1, 0.2]))
     with pytest.raises(FileExistsError):
         trainer.save_checkpoint(model, None, optimizer, path, state, compatibility, sampler)
     with pytest.raises(ValueError, match="incompatible"):
-        trainer.load_resume(path, {**compatibility, "local_evidence_mode": "multi_v2"},
-            model, FakeOptimizer(model), trainer.LoopConfig(max_updates=2))
+        trainer.load_resume(
+            path,
+            {**compatibility, "local_evidence_mode": "multi_v2"},
+            model,
+            FakeOptimizer(model),
+            trainer.LoopConfig(max_updates=2),
+        )
 
 
 def test_failed_checkpoint_keeps_previous_boundary_and_incomplete_evidence(tmp_path, monkeypatch):
     model = FakeModel()
     monkeypatch.setattr(qwen_runtime, "save_adapter", fake_adapter_writer)
-    trainer.save_checkpoint(model, None, FakeOptimizer(model), tmp_path / "initial", cursor(0), {}, random.Random(5))
+    trainer.save_checkpoint(
+        model, None, FakeOptimizer(model), tmp_path / "initial", cursor(0), {}, random.Random(5)
+    )
     previous = (tmp_path / "latest-checkpoint.json").read_text()
+
     def fail(model, processor, path):
         path.mkdir()
         (path / "partial-record.txt").write_text("interrupted serialization")
         raise OSError("disk failure")
+
     monkeypatch.setattr(qwen_runtime, "save_adapter", fail)
     with pytest.raises(OSError):
-        trainer.save_checkpoint(model, None, FakeOptimizer(model), tmp_path / "next", cursor(0), {}, random.Random(5))
+        trainer.save_checkpoint(
+            model, None, FakeOptimizer(model), tmp_path / "next", cursor(0), {}, random.Random(5)
+        )
     assert not (tmp_path / "next").exists()
     assert (tmp_path / "latest-checkpoint.json").read_text() == previous
     assert len(list(tmp_path.glob(".next.*.incomplete/partial-record.txt"))) == 1
@@ -121,26 +166,41 @@ def test_failed_checkpoint_keeps_previous_boundary_and_incomplete_evidence(tmp_p
 def test_missing_runtime_payload_cannot_resume(tmp_path, monkeypatch):
     model = FakeModel()
     monkeypatch.setattr(qwen_runtime, "save_adapter", fake_adapter_writer)
-    trainer.save_checkpoint(model, None, FakeOptimizer(model), tmp_path / "initial", cursor(0), {}, random.Random(5))
+    trainer.save_checkpoint(
+        model, None, FakeOptimizer(model), tmp_path / "initial", cursor(0), {}, random.Random(5)
+    )
     (tmp_path / "initial/trainer-runtime.pt").unlink()
     with pytest.raises(ValueError, match="inventory"):
-        trainer.load_resume(tmp_path / "initial", {}, model, FakeOptimizer(model), trainer.LoopConfig())
+        trainer.load_resume(
+            tmp_path / "initial", {}, model, FakeOptimizer(model), trainer.LoopConfig()
+        )
 
 
 def fake_episodes(count):
-    return [SimpleNamespace(episode_id=f"q{index}", split="train", annotations={"needs_collaboration": 1})
-            for index in range(count)]
+    return [
+        SimpleNamespace(
+            episode_id=f"q{index}", split="train", annotations={"needs_collaboration": 1}
+        )
+        for index in range(count)
+    ]
 
 
 def limits():
-    return SimpleNamespace(group_size=4, grpo_learning_rate=.001)
+    return SimpleNamespace(group_size=4, grpo_learning_rate=0.001)
 
 
 def loop(count=4, max_updates=2):
-    return trainer.LoopConfig(max_updates=max_updates, epochs=1, group_size=4,
-        max_groups_per_question=1, shuffle=False, checkpoint_every=99,
-        advantage_mode="gdpo_two_channel", questions_per_update=2,
-        train_schedule=[f"q{index}" for index in range(count)])
+    return trainer.LoopConfig(
+        max_updates=max_updates,
+        epochs=1,
+        group_size=4,
+        max_groups_per_question=1,
+        shuffle=False,
+        checkpoint_every=99,
+        advantage_mode="gdpo_two_channel",
+        questions_per_update=2,
+        train_schedule=[f"q{index}" for index in range(count)],
+    )
 
 
 class FakeRollout:
@@ -153,11 +213,23 @@ class FakeRollout:
         if self.failure and index == self.failure[0]:
             raise self.failure[1]
         score = float(index % 4) / 3
-        return SimpleNamespace(episode_id=episode.episode_id, reward=score,
-            actor_version=backend.actor_version, extra={"contract_valid": True,
-                "reward": {"answer_reward": score, "communication_penalty": 0.,
-                    "format_penalty": 0., "needs_collaboration": 1, "answer_correct": True,
-                    "no_collaboration": True, "collaboration_reward": 0.}})
+        return SimpleNamespace(
+            episode_id=episode.episode_id,
+            reward=score,
+            actor_version=backend.actor_version,
+            extra={
+                "contract_valid": True,
+                "reward": {
+                    "answer_reward": score,
+                    "communication_penalty": 0.0,
+                    "format_penalty": 0.0,
+                    "needs_collaboration": 1,
+                    "answer_correct": True,
+                    "no_collaboration": True,
+                    "collaboration_reward": 0.0,
+                },
+            },
+        )
 
 
 class FakeBoundarySaver:
@@ -165,7 +237,9 @@ class FakeBoundarySaver:
         self.calls = []
 
     def __call__(self, model, processor, optimizer, path, state, compatibility, sampler):
-        self.calls.append({"name": path.name, "cursor": deepcopy(state), "sampler": sampler.getstate()})
+        self.calls.append(
+            {"name": path.name, "cursor": deepcopy(state), "sampler": sampler.getstate()}
+        )
         return str(path)
 
 
@@ -175,40 +249,68 @@ def fake_update_callback(calls):
         calls.append([item.episode_id for item in trajectories])
         backend.actor_version += 1  # Integer state simulation only; no tensors change.
         return {"changed_elements": 0, "offline_fake_callback": True}
+
     return update
 
 
 def run_fake(tmp_path, *, rollout=None, synchronization=None, saver=None, count=4, resume=None):
-    backend = SimpleNamespace(model=object(), actor_version=resume["cursor"]["actor_version"] if resume else 0,
-        supports_concurrent_generation=True)
+    backend = SimpleNamespace(
+        model=object(),
+        actor_version=resume["cursor"]["actor_version"] if resume else 0,
+        supports_concurrent_generation=True,
+    )
     if synchronization:
         backend.synchronize = synchronization
     saver = saver or FakeBoundarySaver()
     calls = []
-    result = asyncio.run(trainer.train_loop(backend, None, object(), fake_episodes(count), limits(),
-        loop(count), tmp_path, object(), compatibility={}, rollout=rollout or FakeRollout(),
-        updater=fake_update_callback(calls), checkpoint_saver=saver, resume_state=resume))
+    result = asyncio.run(
+        trainer.train_loop(
+            backend,
+            None,
+            object(),
+            fake_episodes(count),
+            limits(),
+            loop(count),
+            tmp_path,
+            object(),
+            compatibility={},
+            rollout=rollout or FakeRollout(),
+            updater=fake_update_callback(calls),
+            checkpoint_saver=saver,
+            resume_state=resume,
+        )
+    )
     return result, saver, calls
 
 
 def test_every_fake_committed_update_precedes_sync_even_when_cadence_is_99(tmp_path):
     saver = FakeBoundarySaver()
+
     async def sync(actor):
         assert saver.calls[-1]["name"] == f"checkpoint-{actor:08d}"
         assert saver.calls[-1]["cursor"]["position"] == actor * 2
         return {"active_rollout_version": actor}
+
     result, _, calls = run_fake(tmp_path, saver=saver, synchronization=sync)
     assert result["optimizer_steps"] == 2  # Simulated counter; production optimizer is forbidden.
-    assert [call["name"] for call in saver.calls] == ["initial-checkpoint", "checkpoint-00000001",
-        "checkpoint-00000002", "final-adapter"]
+    assert [call["name"] for call in saver.calls] == [
+        "initial-checkpoint",
+        "checkpoint-00000001",
+        "checkpoint-00000002",
+        "final-adapter",
+    ]
     assert all(len(call) == 8 for call in calls)
     progress = json.loads((tmp_path / "progress.json").read_text())
     assert progress["working_cursor"] == progress["committed_cursor"] == result["cursor"]
 
 
 @pytest.mark.parametrize("failure_index", [1, 5])
-def test_selector_failure_discards_entire_batch_preserves_members_and_continues(tmp_path, failure_index):
-    rollout = FakeRollout((failure_index, SelectorOperationalError(reason="timeout", attempts=3, stage="selector")))
+def test_selector_failure_discards_entire_batch_preserves_members_and_continues(
+    tmp_path, failure_index
+):
+    rollout = FakeRollout(
+        (failure_index, SelectorOperationalError(reason="timeout", attempts=3, stage="selector"))
+    )
     result, saver, calls = run_fake(tmp_path, rollout=rollout)
     assert calls == [["q2"] * 4 + ["q3"] * 4]
     state = result["cursor"]
@@ -237,16 +339,20 @@ def test_fatal_partial_batch_reports_working_cursor_without_committing_it(tmp_pa
 
 def test_failed_sync_resumes_committed_actor_and_does_not_reapply_first_batch(tmp_path):
     saver = FakeBoundarySaver()
+
     async def sync(actor):
         raise RuntimeError("worker sync failed")
+
     with pytest.raises(RuntimeError, match="sync failed"):
         run_fake(tmp_path / "first", saver=saver, synchronization=sync)
     committed = saver.calls[-1]
     assert committed["name"] == "checkpoint-00000001"
     progress = json.loads((tmp_path / "first/progress.json").read_text())
     assert progress["committed_cursor"]["updates"] == 1
-    result, _, calls = run_fake(tmp_path / "resumed", resume={"cursor": committed["cursor"],
-        "sampler_rng_state": committed["sampler"]})
+    result, _, calls = run_fake(
+        tmp_path / "resumed",
+        resume={"cursor": committed["cursor"], "sampler_rng_state": committed["sampler"]},
+    )
     assert result["new_optimizer_steps"] == 1
     assert calls == [["q2"] * 4 + ["q3"] * 4]
 
@@ -254,7 +360,11 @@ def test_failed_sync_resumes_committed_actor_and_does_not_reapply_first_batch(tm
 def test_resume_audit_requires_matching_worker_and_restores_rng_after_startup(tmp_path):
     saved = trainer.capture_rng()
     runtime = {"cursor": cursor(), "rng": saved, "restoration_audit": {"new_optimizer_steps": 0}}
-    info = {"actual_backend": "vllm", "active_rollout_version": 0, "active_adapter_route": "actor-1"}
+    info = {
+        "actual_backend": "vllm",
+        "active_rollout_version": 0,
+        "active_adapter_route": "actor-1",
+    }
     backend = SimpleNamespace(actor_version=1, backend_info=lambda: dict(info))
     with pytest.raises(ValueError, match="synchronized"):
         trainer.complete_resume_backend_audit(backend, runtime, tmp_path)
@@ -265,13 +375,20 @@ def test_resume_audit_requires_matching_worker_and_restores_rng_after_startup(tm
     assert report["rng_restored_after_worker_startup"] is True
     assert random.getstate() == saved["python"]
     assert torch.equal(torch.get_rng_state(), saved["torch"])
-    assert json.loads((tmp_path / "resume-audit.json").read_text())["optimizer_steps_executed_by_restore"] == 0
+    assert (
+        json.loads((tmp_path / "resume-audit.json").read_text())[
+            "optimizer_steps_executed_by_restore"
+        ]
+        == 0
+    )
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
 def test_permanent_selector_http_failure_stops_before_consuming_batch(tmp_path, status):
     saver = FakeBoundarySaver()
-    rollout = FakeRollout((5, SelectorOperationalError(reason=f"http_{status}", attempts=1, stage="selector")))
+    rollout = FakeRollout(
+        (5, SelectorOperationalError(reason=f"http_{status}", attempts=1, stage="selector"))
+    )
     with pytest.raises(SelectorOperationalError):
         run_fake(tmp_path, saver=saver, rollout=rollout)
     assert rollout.calls == 8
@@ -283,7 +400,10 @@ def test_permanent_selector_http_failure_stops_before_consuming_batch(tmp_path, 
     assert len([row for row in rows if row["kind"] == "trajectory"]) == 7
     failure = next(row for row in rows if row["kind"] == "trajectory_failure")
     assert failure["reward"] is failure["J"] is None
-    assert next(row for row in rows if row["kind"] == "selector_repair_required")["batch_committed"] is False
+    assert (
+        next(row for row in rows if row["kind"] == "selector_repair_required")["batch_committed"]
+        is False
+    )
 
 
 class SelectorOutageRollout(FakeRollout):
@@ -310,8 +430,14 @@ def test_three_consecutive_selector_failed_batches_commit_then_stop(tmp_path):
     assert rollout.calls == 24  # The fourth scheduled batch was never sampled.
     assert saver.calls[-1]["name"] == "cursor-checkpoint-batch-00000003"
     committed = saver.calls[-1]["cursor"]
-    assert committed["updates"] == 0 and committed["position"] == committed["skipped_questions"] == 6
-    assert committed["consecutive_selector_failed_batches"] == committed["selector_failed_batches"] == 3
+    assert (
+        committed["updates"] == 0 and committed["position"] == committed["skipped_questions"] == 6
+    )
+    assert (
+        committed["consecutive_selector_failed_batches"]
+        == committed["selector_failed_batches"]
+        == 3
+    )
     progress = json.loads((tmp_path / "progress.json").read_text())
     assert progress["working_cursor"] == progress["committed_cursor"] == committed
     rows = [json.loads(line) for line in (tmp_path / "training-log.jsonl").read_text().splitlines()]
@@ -320,8 +446,9 @@ def test_three_consecutive_selector_failed_batches_commit_then_stop(tmp_path):
 
 
 def test_operationally_successful_semantic_skip_resets_selector_failure_streak(tmp_path):
-    result, _, updates = run_fake(tmp_path, count=8,
-        rollout=SelectorOutageRollout({0, 2, 3}, semantic_invalid_batches={1}))
+    result, _, updates = run_fake(
+        tmp_path, count=8, rollout=SelectorOutageRollout({0, 2, 3}, semantic_invalid_batches={1})
+    )
     assert updates == []
     assert result["cursor"]["selector_failed_batches"] == 3
     assert result["cursor"]["consecutive_selector_failed_batches"] == 2
@@ -337,8 +464,13 @@ def test_selector_outage_streak_survives_resume(tmp_path):
     assert prior["cursor"]["consecutive_selector_failed_batches"] == 2
     resumed_rollout, resumed_saver = SelectorOutageRollout({0}), FakeBoundarySaver()
     with pytest.raises(RuntimeError, match="persistent selector outage"):
-        run_fake(tmp_path / "resumed", count=8, saver=resumed_saver, rollout=resumed_rollout,
-            resume={"cursor": prior["cursor"], "sampler_rng_state": prior["sampler"]})
+        run_fake(
+            tmp_path / "resumed",
+            count=8,
+            saver=resumed_saver,
+            rollout=resumed_rollout,
+            resume={"cursor": prior["cursor"], "sampler_rng_state": prior["sampler"]},
+        )
     assert resumed_rollout.calls == 8
     assert resumed_saver.calls[-1]["cursor"]["consecutive_selector_failed_batches"] == 3
     assert resumed_saver.calls[-1]["cursor"]["position"] == 6

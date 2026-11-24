@@ -14,3 +14,9 @@ __pycache__/
 checkpoints/
 *.log
 .DS_Store
+build/
+dist/
+*.egg-info/
+.ruff_cache/
+.coverage
+htmlcov/

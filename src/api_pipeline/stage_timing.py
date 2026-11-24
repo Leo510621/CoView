@@ -3,6 +3,7 @@
 Elapsed time includes queueing, transport and synchronization inside a stage.
 It is not a claim of GPU kernel time. No extra GPU synchronization is injected.
 """
+
 from contextlib import contextmanager
 import math
 import time
@@ -35,20 +36,27 @@ class RolloutTimings:
         if elapsed is not None and (not math.isfinite(elapsed) or elapsed < 0):
             raise ValueError("backend generation duration must be finite and nonnegative")
         self.backend_generation[name] = {
-            "backend": value.backend, "reported_elapsed_seconds": elapsed,
+            "backend": value.backend,
+            "reported_elapsed_seconds": elapsed,
             "generated_tokens": len(value.token_ids),
             "generation_batch_id": value.generation_batch_id,
             "batch_size": value.batch_size,
             "duration_scope": "backend_reported_may_be_shared_batch_duration",
             "additive_across_requests": False,
-            "request_wall_latency_source": "stage_seconds"}
+            "request_wall_latency_source": "stage_seconds",
+        }
 
     def snapshot(self, status="complete"):
         totals = {}
         for row in self.events:
             totals[row["stage"]] = totals.get(row["stage"], 0.0) + row["wall_seconds"]
-        return {"schema": "coview-rollout-wall-clock-v1", "clock": "perf_counter",
+        return {
+            "schema": "coview-rollout-wall-clock-v1",
+            "clock": "perf_counter",
             "measurement": "elapsed_wall_time_not_gpu_kernel_time",
-            "status": status, "total_seconds": self.clock() - self.started,
-            "stage_seconds": totals, "stages": [dict(row) for row in self.events],
-            "backend_generation": dict(self.backend_generation)}
+            "status": status,
+            "total_seconds": self.clock() - self.started,
+            "stage_seconds": totals,
+            "stages": [dict(row) for row in self.events],
+            "backend_generation": dict(self.backend_generation),
+        }

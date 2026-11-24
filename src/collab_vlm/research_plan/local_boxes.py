@@ -35,6 +35,7 @@ Limitation: this is a finite menu, not the full legal set. Ladder, stride and
 menu truncation restrict available locations and shapes at each area tier.
 Whole-grid coverage does not guarantee that a useful evidence crop is offered.
 """
+
 from __future__ import annotations
 
 GRID = 16
@@ -65,8 +66,9 @@ def donor_boxes(x: int, y: int, w: int, h: int) -> list[tuple[int, int, int, int
             if dx + w <= x or x + w <= dx or dy + h <= y or y + h <= dy:
                 found.append((dx, dy, w, h))
     centre = (x + w / 2.0, y + h / 2.0)
-    found.sort(key=lambda b: -((b[0] + w / 2.0 - centre[0]) ** 2
-                               + (b[1] + h / 2.0 - centre[1]) ** 2))
+    found.sort(
+        key=lambda b: -((b[0] + w / 2.0 - centre[0]) ** 2 + (b[1] + h / 2.0 - centre[1]) ** 2)
+    )
     return found
 
 
@@ -102,18 +104,29 @@ def candidate_menu(limit: int = MENU_LIMIT) -> dict[str, dict[str, int]]:
             if remaining:
                 if index % 2 and selected:
                     previous = selected[-1]
-                    target = (GRID - previous[0] - previous[2] / 2,
-                              GRID - previous[1] - previous[3] / 2)
+                    target = (
+                        GRID - previous[0] - previous[2] / 2,
+                        GRID - previous[1] - previous[3] / 2,
+                    )
                     preferred_shape = previous[2:]
                 else:
                     target = SPATIAL_ANCHORS[(area_index + index // 2) % len(SPATIAL_ANCHORS)]
                     preferred_shape = None
+
                 def rank(box):
-                    distance = ((box[0] + box[2] / 2 - target[0]) ** 2
-                                + (box[1] + box[3] / 2 - target[1]) ** 2)
-                    return (distance,
-                            preferred_shape is not None and box[2:] != preferred_shape,
-                            abs(box[2] - box[3]), box[1], box[0], box[2], box[3])
+                    distance = (box[0] + box[2] / 2 - target[0]) ** 2 + (
+                        box[1] + box[3] / 2 - target[1]
+                    ) ** 2
+                    return (
+                        distance,
+                        preferred_shape is not None and box[2:] != preferred_shape,
+                        abs(box[2] - box[3]),
+                        box[1],
+                        box[0],
+                        box[2],
+                        box[3],
+                    )
+
                 box = min(remaining, key=rank)
                 chosen.append(box)
                 selected.append(box)
@@ -124,8 +137,7 @@ def candidate_menu(limit: int = MENU_LIMIT) -> dict[str, dict[str, int]]:
             break
         index += 1
     chosen.sort(key=lambda b: (b[2] * b[3], b[1], b[0]))
-    return {"L%02d" % i: {"x": b[0], "y": b[1], "w": b[2], "h": b[3]}
-            for i, b in enumerate(chosen)}
+    return {"L%02d" % i: {"x": b[0], "y": b[1], "w": b[2], "h": b[3]} for i, b in enumerate(chosen)}
 
 
 def menu_description() -> dict:
@@ -138,20 +150,24 @@ def menu_description() -> dict:
         "position_stride": POSITION_STRIDE,
         "spatial_anchors": [list(point) for point in SPATIAL_ANCHORS],
         "selection_rule": "area round-robin; spatial anchor then reflected centre; "
-                          "nearest centre, matching shape, aspect balance and stable coordinates",
+        "nearest centre, matching shape, aspect balance and stable coordinates",
         "menu_size": len(menu),
         "total_legal_on_ladder": len(legal_boxes()),
         "constraints": [
-            "0 <= x", "0 <= y", "w >= 1", "h >= 1",
-            "x + w <= 16", "y + h <= 16",
+            "0 <= x",
+            "0 <= y",
+            "w >= 1",
+            "h >= 1",
+            "x + w <= 16",
+            "y + h <= 16",
             "at least one of: x >= w, 16-x-w >= w, y >= h, 16-y-h >= h",
         ],
         "whole_frame_legal": is_legal(0, 0, 16, 16),
         "selection_inputs": "fixed grid geometry only; no question, image, answer, "
-                            "gold label, reward or probability is consulted",
+        "gold label, reward or probability is consulted",
         "limitation": "finite menu: ladder, stride and truncation restrict location "
-                      "and shape at each area tier; full spatial coverage does not "
-                      "guarantee useful evidence",
+        "and shape at each area tier; full spatial coverage does not "
+        "guarantee useful evidence",
         "post_hoc_adjustment": "none; an illegal or unknown ID is a format "
-                               "violation, never silently moved or resized",
+        "violation, never silently moved or resized",
     }
