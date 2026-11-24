@@ -163,8 +163,21 @@ def seeds(config, method, schedule):
     }
 
 
+def _source_root(source):
+    if source is not None:
+        return Path(source).resolve()
+    module = Path(__file__).resolve()
+    root = module.parents[2]
+    if root / "src/coview_verl/provenance.py" != module:
+        raise RuntimeError(
+            "Training provenance requires an editable CoView checkout; install with pip install -e ."
+        )
+    return root
+
+
 def write_launch_snapshot(config, config_path, *, now=None, source=None):
     """Write this launch's snapshot; refuse a launch that changes the run protocol."""
+    source = _source_root(source)
     root = Path(config["actor_rollout_ref"]["coview"]["output_root"]).resolve()
     method_path = Path(config["actor_rollout_ref"]["coview"]["config_path"])
     method = json.loads(method_path.read_text())
@@ -181,7 +194,6 @@ def write_launch_snapshot(config, config_path, *, now=None, source=None):
     folder.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(config_path, folder / "verl-config.yaml")
     shutil.copyfile(method_path, folder / "method-config.json")
-    source = Path(source or Path(__file__).resolve().parents[2])
     manifest = {
         "at": at,
         "pid": os.getpid(),

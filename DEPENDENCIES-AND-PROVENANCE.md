@@ -1,6 +1,6 @@
 # Dependencies and recovered source
 
-The current `src/`, historical `configs/` JSON, tests, and server tools come from the source read on the restored server on 24 November 2026. Earlier R6 source remains inspectable on `recovery/2026-11-13`; `recovery/2026-11-24` preserves the newer snapshot before engineering changes. Source readability does not establish runtime health: the original training environment fails with an `invalid ELF header`, and a separate CPU environment is being reconstructed.
+The current `src/`, historical `configs/` JSON, tests, and server tools come from the source read on the restored server on 24 November 2026. Earlier R6 source remains inspectable on `recovery/2026-11-13`; `recovery/2026-11-24` preserves the newer snapshot before engineering changes. Source readability does not establish runtime health: the original training environment fails with an `invalid ELF header`, and independent CPU installation and regression checks passed on macOS and Linux.
 
 ## Official verl dependency
 

@@ -5,3 +5,4 @@ recursive-include third_party *.txt LICENSE
 recursive-include patches *.py *.yaml
 include requirements-gpu.txt Makefile .editorconfig
 recursive-include configs *.json
+include patches/verl-v0.6.1/verl/version/version

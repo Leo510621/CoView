@@ -124,6 +124,31 @@ class ContinuousBatchingTests(unittest.IsolatedAsyncioTestCase):
         mocked.start()
         self.addCleanup(mocked.stop)
 
+    async def test_engine_failure_still_reaches_callers_when_abort_also_fails(self):
+        engine = FakeLLMEngine()
+        backend = driver_backend(engine)
+        prompt = Rendered((7, 8), (), {}, "chat")
+
+        def fail_step():
+            raise ValueError("engine step failed")
+
+        def fail_abort(request_ids):
+            raise RuntimeError("engine abort failed")
+
+        engine.step = fail_step
+        engine.abort_request = fail_abort
+        outcomes = await asyncio.wait_for(
+            asyncio.gather(
+                backend.generate("first", prompt, SAMPLING),
+                backend.generate("second", prompt, SAMPLING),
+                return_exceptions=True,
+            ),
+            timeout=0.2,
+        )
+        self.assertTrue(all(isinstance(error, ValueError) for error in outcomes))
+        self.assertEqual([str(error) for error in outcomes], ["engine step failed"] * 2)
+        self.assertIsNone(backend._flush_task)
+
     async def test_later_request_joins_while_earlier_is_in_flight(self):
         engine = FakeLLMEngine()
         backend = driver_backend(engine)

@@ -2,7 +2,7 @@
 
 CoView is a research implementation of multi-UAV visual collaboration: a policy requests visual evidence from another view, answers a question, and receives task, collaboration, communication, and format feedback. The recovered training integration uses verl and vLLM.
 
-The current source was read from the restored server on 24 November 2026. This branch adds packaging, portable test selection, and engineering documentation. The original training environment fails with an `invalid ELF header`; a separate CPU development environment is being reconstructed. GPU training and checkpoint resumption have not been revalidated.
+The current source was read from the restored server on 24 November 2026. This branch adds packaging, portable test selection, and engineering documentation. The original training environment fails with an `invalid ELF header`; independent CPU installation and regression checks passed on macOS and Linux. GPU training and checkpoint resumption have not been revalidated.
 
 ## Start here
 

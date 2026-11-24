@@ -20,3 +20,9 @@ dist/
 .ruff_cache/
 .coverage
 htmlcov/
+data/
+datasets/
+models/
+runs/
+wandb/
+tensorboard_log/

@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 import importlib.metadata
 import math
+import logging
 import time
 
 import torch
@@ -300,8 +301,6 @@ class CoViewBackend(HFBackend):
                             future.set_exception(error)
                     await asyncio.sleep(0)
         except BaseException as error:
-            if engine is not None and inflight:
-                engine.llm_engine.abort_request(list(inflight))
             for *_, future, _ in inflight.values():
                 if not future.done():
                     future.set_exception(error)
@@ -309,6 +308,13 @@ class CoViewBackend(HFBackend):
             for _, future in pending:
                 if not future.done():
                     future.set_exception(error)
+            if engine is not None and inflight:
+                try:
+                    engine.llm_engine.abort_request(list(inflight))
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Could not abort engine requests after generation failed", exc_info=True
+                    )
             if not isinstance(error, Exception):
                 raise
         finally:

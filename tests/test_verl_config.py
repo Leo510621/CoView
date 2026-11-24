@@ -172,6 +172,7 @@ class ConfigurationTest(unittest.TestCase):
         self.assertFalse(cfg["actor_rollout_ref.rollout.layered_summon"])
         engine = cfg["actor_rollout_ref.rollout.engine_kwargs.vllm"]
         self.assertEqual(engine["logprobs_mode"], "processed_logprobs")
+        self.assertEqual(engine["mm_processor_cache_gb"], 0)
         self.assertEqual(engine["generation_config"], "vllm")
         self.assertEqual(engine["structured_outputs_config"], {"backend": "xgrammar"})
         self.assertEqual(

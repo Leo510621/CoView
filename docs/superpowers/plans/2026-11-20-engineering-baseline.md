@@ -28,23 +28,23 @@
 
 ### Task 1: Package and isolate the test suite
 
-- [ ] Reproduce missing packaging and wrong-source import failures.
-- [ ] Add pyproject.toml, build manifest, development dependencies and explicit test configuration.
-- [ ] Restore a synthetic method fixture for pure mapping tests; label it as a fixture.
-- [ ] Make model/framework integrations explicit and fail requested-but-missing prerequisites.
-- [ ] Verify fresh installation, wheel content, CLI help and CPU tests.
+- [x] Reproduce missing packaging and wrong-source import failures.
+- [x] Add pyproject.toml, build manifest, development dependencies and explicit test configuration.
+- [x] Restore a synthetic method fixture for pure mapping tests; label it as a fixture.
+- [x] Make model/framework integrations explicit and fail requested-but-missing prerequisites.
+- [x] Verify fresh installation, wheel content, CLI help and CPU tests.
 
 ### Task 2: Engineering quality checks and minimal fixes
 
-- [ ] Run linter and existing regression tests; trace concrete failures.
-- [ ] Add regression tests before functional fixes; leave method decisions unchanged.
-- [ ] Apply consistent formatting and compare source ASTs to isolate functional changes.
-- [ ] Add CI matching local checks, with read-only permissions and no external model calls.
+- [x] Run linter and existing regression tests; trace concrete failures.
+- [x] Add regression tests before functional fixes; leave method decisions unchanged.
+- [x] Apply consistent formatting and compare source ASTs to isolate functional changes.
+- [x] Add CI matching local checks, with read-only permissions and no external model calls.
 
 ### Task 3: Document, review and publish
 
-- [ ] Document architecture, development, runtime reconstruction and contribution/security policy.
-- [ ] Independent whole-diff review; resolve material findings and rerun affected checks.
+- [x] Document architecture, development, runtime reconstruction and contribution/security policy.
+- [x] Independent whole-diff review; resolve material findings and rerun affected checks.
 - [ ] Commit and push main plus original recovery branches to private Leo510621/CoView.
 - [ ] Verify remote visibility, file tree and hosted CI; report remaining GPU limitations.
 
@@ -52,3 +52,7 @@
 
 Pre-flight: packaging provides the import roots used by tests and CI; documentation uses the same commands. No research interface changes.
 Ruling: execute the user's already-authorized maintenance and upload without a separate plan-approval stop.
+
+24 November update: actual server source imported and preserved in recovery/2026-11-24. Both isolated macOS and Linux CPU suites pass311 with23 explicit integration skips;2 real upstream configuration checks pass. Original GPU runtime is damaged before application import; no GPU training claim. Backend startup exception regression was observed failing before the fix and passing afterward.
+
+Final review: fixed engine cleanup double-failure hang and wheel-source provenance guard; both regression tests RED→GREEN. Final macOS and Linux suites313 passed/23skipped; real upstream config2passed and local tokenizer grammar3passed. Minor documentation and sdist marker findings fixed. Ruling: full GPU execution and checkpoint resumption remain unverified because restored native training environment is corrupt; no training launch authorized as part of packaging maintenance.

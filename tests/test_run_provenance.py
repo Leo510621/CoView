@@ -66,6 +66,15 @@ class LaunchSnapshotTests(unittest.TestCase):
     def launch(self, config):
         return write_launch_snapshot(config, self.yaml, source=self.root)
 
+    def test_wheel_layout_refuses_unrelated_source_identity_before_writing(self):
+        from unittest.mock import patch
+
+        installed = self.root / "venv/lib/python3.11/site-packages/coview_verl/provenance.py"
+        with patch("coview_verl.provenance.__file__", str(installed)):
+            with self.assertRaisesRegex(RuntimeError, "editable"):
+                write_launch_snapshot(self.config, self.yaml)
+        self.assertFalse((self.run / "provenance").exists())
+
     def test_snapshot_records_seeds_schedule_hash_and_copies(self):
         manifest = self.launch(self.config)
         folder = Path(manifest["snapshot"])

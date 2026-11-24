@@ -1,6 +1,6 @@
 # Runtime reconstruction
 
-Source became readable on the restored server on 24 November 2026. Its original training environment fails with an `invalid ELF header`. Build a fresh environment from a working Python interpreter; copying that environment or its native extensions is not a repair. A separate CPU development environment is being reconstructed. No GPU or checkpoint-restore result is claimed here.
+Source became readable on the restored server on 24 November 2026. Its original training environment fails with an `invalid ELF header`. Build a fresh environment from a working Python interpreter; copying that environment or its native extensions is not a repair. Independent CPU installation and regression checks passed on macOS and Linux. No GPU or checkpoint-restore result is claimed here.
 
 ## CPU installation, including offline use
 
@@ -96,3 +96,7 @@ The console scripts `coview-verl-config`, `coview-verl-launch`, and `coview-verl
 Other module commands are `coview_verl.data` for bundle validation/writing, `coview_verl.schedule` for schedule construction, `coview_verl.resume` for a receipt-based resume configuration, `coview_verl.audit` for evidence reports, `api_pipeline.working_dataset` for dataset preparation/audit, and `api_pipeline.sample_log` for trace inspection. Use `python -m MODULE --help` in its required environment. Dataset builders write artifacts; training/campaign commands start processes and may contact the configured selector.
 
 Record the upstream revision and overlays, resolved dependencies, OS/CUDA/GPU details, model/dataset identities, exact configuration and command, and resulting receipts. Report CPU checks, configuration composition, GPU execution, and checkpoint restoration separately. Restoration must verify actor weights, optimizer state, RNG state, and the data cursor. The separately retained `global_step_115` checkpoint has not been restored by this recovery.
+
+## Installation mode for training provenance
+
+Install CoView with `python -m pip install -e .` from its version-controlled source checkout before launching training. Launch provenance derives its source identity from that checkout. A wheel installation supports library use and the packaging checks; a provenance-bearing training launch from wheel layout now fails explicitly before writing launch records. It cannot silently attribute a Python environment or unrelated directory to the experiment.

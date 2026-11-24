@@ -60,3 +60,5 @@ These sources inform this project's local practices; they do not certify the rep
 - [Oxford RSE's Research Software Engineering Policy Template](https://www.rse.ox.ac.uk/sites/g/files/vzsiac2926/files/rse/documents/media/guidelines_for_rse_policy.pdf) is a departmental policy template covering version control, documentation, testing, preservation, and licensing.
 - [Google's Standard of Code Review](https://google.github.io/eng-practices/review/reviewer/standard.html) favors changes that improve code health and decisions grounded in technical evidence.
 - [Cambridge's Part II project guidance](https://www.cst.cam.ac.uk/teaching/part-ii/projects/running-the-project) is student-project guidance, including iterative development and testing. It is not a university-wide research software certification standard.
+
+Training launches require an editable checkout (`pip install -e .`) for source provenance. Wheel installations support library and packaging use; see the runtime guide.
