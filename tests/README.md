@@ -3,8 +3,11 @@
 Run the portable CPU suite with `python -m pytest` after installing `.[test]`.
 The default run explicitly skips tests marked `integration`; it does not load
 the model tokenizer, training framework, FlashAttention or the full data bundle.
-The synthetic method fixture and its provenance are documented in
-[`fixtures/README.md`](fixtures/README.md).
+The [CPU fixture](fixtures/method.json) uses synthetic paths and question IDs, a
+loopback selector named `qwen32b`, and zero selector charges. Its schedule lists
+1,200 questions followed by a second visit to the first 748. Tests write to temporary
+directories. For training, use the [method configuration](../configs/phase2_v011_full1200_collab2.json)
+with the corresponding dataset.
 
 Integration tests preserve the original method assertions. Enable only the
 needed subset, for example:

@@ -3,8 +3,8 @@ recursive-include tests *.py *.json *.md
 recursive-include tools *.py
 recursive-include docs *.md
 include docs/assets/coview-cover.webp
-recursive-include third_party *.txt LICENSE
 recursive-include patches *.py *.yaml
+include patches/verl-v0.6.1/LICENSE patches/verl-v0.6.1/Notice.txt
 include requirements-gpu.txt Makefile .editorconfig
 recursive-include configs *.json
 include patches/verl-v0.6.1/verl/version/version

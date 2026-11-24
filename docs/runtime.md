@@ -1,6 +1,6 @@
 # Running CoView
 
-Configuration composition uses Hydra and the full verl configuration tree. GPU training assumes a prepared CoView data bundle, local model weights and a running evidence selector. The CPU example and tests use only the Python package. [CPU setup](../README.md)
+Configuration composition uses Hydra and the full verl configuration tree. GPU training requires a prepared CoView data bundle, local model weights and a running evidence selector. End-to-end GPU training and checkpoint resumption remain unverified for this checkout. [CPU test setup](../README.md#run-the-cpu-tests)
 
 ## Prepare verl
 
