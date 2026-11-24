@@ -110,8 +110,9 @@ def prepare_saved_batch(option, method, output_root):
     }
 
 
-def validate_packet(item, row, *, expected_episode, prompt_ids, seed):
+def validate_packet(item, row, *, expected_episode, prompt_ids, seed, official_partner=None):
     from api_pipeline.action_constraints import VERSION
+    from collab_vlm.research_plan.multi_local import is_placeholder_remote_request
     from coview_verl.actor import validate_trajectory_packet
 
     validate_trajectory_packet(item)
@@ -136,6 +137,17 @@ def validate_packet(item, row, *, expected_episode, prompt_ids, seed):
         or not math.isfinite(item.reward)
     ):
         raise ValueError("saved packet has no complete eligible training reward")
+    contract = item.extra.get("contract") or {}
+    requested = contract.get("collaborator")
+    if item.extra.get("contract_valid") and requested not in (None, "NONE"):
+        if is_placeholder_remote_request(contract.get("request")):
+            raise ValueError("saved remote placeholder was scored under an earlier request rule")
+        if official_partner is not None:
+            recorded_match = (item.extra.get("reward") or {}).get("partner_matches")
+            if recorded_match is not (requested == official_partner):
+                raise ValueError(
+                    "saved partner match is missing or differs from the current episode"
+                )
     for stage in ("contract", "answer"):
         generation = item.extra.get("generation", {}).get(stage)
         if generation is None and stage == "answer" and item.extra["answer_tokens"] == 0:

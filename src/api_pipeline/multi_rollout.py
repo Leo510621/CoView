@@ -314,6 +314,15 @@ def _build_reward(
             limits=limits,
         )
     if reward is not None:
+        # Skipping counterfactual scoring leaves the named planner action observable.
+        # Its partner match is still needed for the group-relative advantage cap.
+        if official_partner is not None and not parsed["no_collaboration"]:
+            requested = parsed["collaborator"]
+            reward.update(
+                official_partner=official_partner,
+                requested_partner=requested,
+                partner_matches=requested == official_partner,
+            )
         _finalize_reward(
             reward,
             needs_collaboration=needs_collaboration,

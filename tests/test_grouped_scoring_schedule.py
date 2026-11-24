@@ -27,6 +27,7 @@ from collab_vlm.research_plan.agent_loop import Generation, Rendered
 
 class Backend:
     actor_version = 7
+    request = "Show the cabinet handle beside the shelf."
 
     def __init__(self, *, fail=None, session=True):
         self.events, self.generated, self.readings, self.texts = [], [], [], {}
@@ -65,7 +66,7 @@ class Backend:
                     "local_evidence": ["T06"],
                     "missing_information": "The handle is hidden.",
                     "collaborator": "UAV1",
-                    "request": "Show the cabinet handle beside the shelf.",
+                    "request": self.request,
                     "budget": "1/8",
                 }
             )
@@ -138,6 +139,19 @@ class Helper:
 
 
 class RolloutScheduleTests(unittest.TestCase):
+    def test_placeholder_request_stops_before_retrieval_or_answer(self):
+        for request in ("NONE/NONE", "NONE for local-only answering."):
+            with self.subTest(request=request), patch.object(Backend, "request", request):
+                with patch.object(
+                    Helper, "retrieve_original", side_effect=AssertionError("retrieved")
+                ):
+                    result, backend = self.run_rollout()
+                self.assertFalse(result.extra["contract_valid"])
+                self.assertEqual(result.extra["retrieval_calls"], 0)
+                self.assertEqual(result.extra["reward"]["communication_penalty"], 0)
+                self.assertGreater(result.extra["reward"]["format_penalty"], 0)
+                self.assertEqual(backend.events, ["generate:contract"])
+
     def run_rollout(
         self,
         *,

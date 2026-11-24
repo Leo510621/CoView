@@ -128,6 +128,58 @@ class SavedBatchTest(unittest.TestCase):
     def prepare(self):
         return prepare_saved_batch(self.option, self.method, self.target)
 
+    def test_saved_remote_placeholder_cannot_reuse_its_old_reward(self):
+        item = self.packet()
+        item.extra.update(
+            contract_valid=True,
+            contract={"collaborator": "UAV2", "request": "NONE/NONE"},
+        )
+        row = {**self.row(0), "extra": json_value(item.extra)}
+        with self.assertRaisesRegex(ValueError, "placeholder"):
+            validate_packet(
+                item,
+                row,
+                expected_episode=item.episode_id,
+                prompt_ids=item.prompt_ids,
+                seed=self.method["seed"],
+            )
+
+    def test_saved_partner_match_must_agree_with_current_known_partner(self):
+        for partner, pick, valid_contract, flags, accepted in (
+            ("UAV1", "UAV2", True, {}, False),
+            ("UAV1", "UAV2", True, {"partner_matches": True}, False),
+            ("UAV1", "UAV1", True, {"partner_matches": False}, False),
+            ("UAV1", "UAV2", True, {"partner_matches": False}, True),
+            ("UAV1", "UAV1", True, {"partner_matches": True}, True),
+            (None, "UAV2", True, {}, True),
+            ("UAV1", "NONE", True, {}, True),
+            ("UAV1", "UAV2", False, {}, True),
+        ):
+            with self.subTest(
+                partner=partner, pick=pick, flags=flags, valid_contract=valid_contract
+            ):
+                item = self.packet()
+                item.extra.update(
+                    contract_valid=valid_contract,
+                    contract={
+                        "collaborator": pick,
+                        "request": "NONE" if pick == "NONE" else "Show the roof.",
+                    },
+                    reward=flags,
+                )
+                row = {**self.row(0), "extra": json_value(item.extra)}
+                kwargs = dict(
+                    expected_episode=item.episode_id,
+                    prompt_ids=item.prompt_ids,
+                    seed=self.method["seed"],
+                    official_partner=partner,
+                )
+                if accepted:
+                    validate_packet(item, row, **kwargs)
+                else:
+                    with self.assertRaisesRegex(ValueError, "partner match"):
+                        validate_packet(item, row, **kwargs)
+
     def test_only_artifact_root_may_differ_between_methods(self):
         result = self.prepare()
         self.assertEqual(result["rows"], self.rows)

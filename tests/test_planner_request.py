@@ -46,6 +46,21 @@ REMOTE_REQUEST_CASES = (
 
 
 class PlannerRequestTest(unittest.TestCase):
+    def test_named_partner_requires_more_than_a_placeholder(self):
+        for request, valid in (
+            ("NONE/NONE", False),
+            ("NONE for local-only answering.", False),
+            ("NONE.", False),
+            ("None or none", False),
+            ("None of the roof signs is visible. Show the west entrance.", True),
+            ("NONE for local-only answering. Show the far side of the roof.", True),
+        ):
+            with self.subTest(request=request):
+                _, errors = parse_contract(
+                    contract(json.dumps(request)), ("UAV2",), candidate_menu()
+                )
+                self.assertEqual(not errors, valid, errors)
+
     def test_decoded_request(self):
         for request, valid in REMOTE_REQUEST_CASES:
             with self.subTest(request=request):

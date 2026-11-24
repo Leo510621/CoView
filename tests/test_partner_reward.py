@@ -68,6 +68,37 @@ def reward_for(
 
 
 class PartnerRewardTests(unittest.TestCase):
+    def test_unmeasured_wrong_partner_cannot_gain_planner_credit(self):
+        import torch
+        from coview_verl.advantages import _route_stage_advantages
+
+        for answer in ("D", None):
+            for pick, official, expected_match in (
+                ("UAV1", "UAV2", False),
+                ("UAV2", "UAV2", True),
+                ("UAV1", None, None),
+                ("NONE", "UAV2", None),
+            ):
+                with self.subTest(answer=answer, pick=pick, official=official):
+                    reward = reward_for(
+                        pick,
+                        0.3,
+                        0.7,
+                        official=official,
+                        answer=answer,
+                        measured=pick == "NONE",
+                    )
+                    self.assertIs(reward.get("partner_matches"), expected_match)
+                    self.assertEqual(reward["collaboration_reward"], 0)
+                    self.assertIsNone(reward["Jswap"])
+                    # A negative group mean can raise a zero-C row above task-only credit.
+                    full = torch.tensor([[-0.10, -0.10]])
+                    task = torch.tensor([[-0.125, -0.125]])
+                    stages = _route_stage_advantages(full, task, [(1, 0, 1)], [reward], [False])
+                    expected_plan = task[0, 0] if expected_match is False else full[0, 0]
+                    self.assertEqual(stages[0, 0], expected_plan)
+                    self.assertEqual(stages[0, 1], task[0, 1])
+
     def test_require_explicit_unambiguous_label(self):
         unique = collaboration_labels.unique_official_partner
         self.assertEqual(unique(labeled_episode({"official_partner": "UAV2"})), "UAV2")

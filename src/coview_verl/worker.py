@@ -622,7 +622,10 @@ class CoViewWorker(ActorRolloutRefWorker):
         from coview_verl.saved_batch import prepare_saved_batch, validate_packet, annotate_reuse
         from coview_verl.data import planner_payload
         from collab_vlm.research_plan.protocol import Episode
-        from collab_vlm.research_plan.collaboration_labels import episode_needs_collaboration
+        from collab_vlm.research_plan.collaboration_labels import (
+            episode_needs_collaboration,
+            unique_official_partner,
+        )
 
         if (
             self._saved_batch_consumed
@@ -665,6 +668,7 @@ class CoViewWorker(ActorRolloutRefWorker):
                 item,
                 row,
                 expected_episode=episode.episode_id,
+                official_partner=unique_official_partner(episode),
                 prompt_ids=ids,
                 seed=source["method_seed"],
             )

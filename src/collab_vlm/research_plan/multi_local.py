@@ -12,6 +12,7 @@ enter the fresh answer conversation. Unselected positions remain blank.
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from itertools import combinations
 
@@ -317,6 +318,16 @@ def _reject_constant(value):
     raise ValueError("non-JSON numeric constant: " + value)
 
 
+def is_placeholder_remote_request(request) -> bool:
+    """Recognize complete NONE placeholders without rejecting requests that start with NONE."""
+    if not isinstance(request, str):
+        return False
+    compact = "".join(request.split()).casefold().strip(".,!?;:()")
+    return bool(
+        re.fullmatch(r"none(?:(?:/|,|and|or)none)*|noneforlocal-?onlyanswer(?:ing)?", compact)
+    )
+
+
 def parse_contract(raw: str, collaborator_ids, menu) -> tuple[dict, list[str]]:
     """Decode the full JSON, retain at most eight entries, then validate them.
 
@@ -345,8 +356,7 @@ def parse_contract(raw: str, collaborator_ids, menu) -> tuple[dict, list[str]]:
             errors.append("collaborator is not one of the supplied IDs or NONE")
         if not isinstance(value.get("budget"), str) or value["budget"] not in BUDGET_BLOCKS:
             errors.append("collaboration budget must be 1/8, 1/4, 3/8 or 1/2")
-        request = value.get("request")
-        if isinstance(request, str) and "".join(request.split()).casefold() == "none":
+        if is_placeholder_remote_request(value.get("request")):
             errors.append("collaboration requires a visual-evidence request")
     parsed = dict(value)
     local_ids = value.get("local_evidence")
