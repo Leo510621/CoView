@@ -33,3 +33,5 @@ The restored original GPU environment currently fails while importing a standard
 The first policy safetensors shard has a parseable header; this is only a file-header check. Full model tensors, complete GPU generation, a selector service, checkpoint restoration and a full optimizer training step were not validated in this maintenance. No training or accuracy comparison was started. Rebuild the GPU environment and run the documented integrations before a training launch.
 
 Final review: both material runtime findings were reproduced with failing tests and fixed. The upstream version marker and linked documentation are included in the source distribution. The existing remote cache-fix commit, validation report tool and launch record were preserved during publication.
+
+Hosted verification: [GitHub Quality run](https://github.com/Leo510621/CoView/actions/runs/45368117596) passed on Python3.10 and3.12. Both jobs completed development installation, dependency checking, lint/format, CPU regression, distribution build and installed-wheel checks.

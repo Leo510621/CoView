@@ -45,8 +45,8 @@
 
 - [x] Document architecture, development, runtime reconstruction and contribution/security policy.
 - [x] Independent whole-diff review; resolve material findings and rerun affected checks.
-- [ ] Commit and push main plus original recovery branches to private Leo510621/CoView.
-- [ ] Verify remote visibility, file tree and hosted CI; report remaining GPU limitations.
+- [x] Commit and push main plus original recovery branches to private Leo510621/CoView.
+- [x] Verify remote visibility, file tree and hosted CI; report remaining GPU limitations.
 
 ## Execution record
 
@@ -56,3 +56,5 @@ Ruling: execute the user's already-authorized maintenance and upload without a s
 24 November update: actual server source imported and preserved in recovery/2026-11-24. Both isolated macOS and Linux CPU suites pass311 with23 explicit integration skips;2 real upstream configuration checks pass. Original GPU runtime is damaged before application import; no GPU training claim. Backend startup exception regression was observed failing before the fix and passing afterward.
 
 Final review: fixed engine cleanup double-failure hang and wheel-source provenance guard; both regression tests RED→GREEN. Final macOS and Linux suites313 passed/23skipped; real upstream config2passed and local tokenizer grammar3passed. Minor documentation and sdist marker findings fixed. Ruling: full GPU execution and checkpoint resumption remain unverified because restored native training environment is corrupt; no training launch authorized as part of packaging maintenance.
+
+Publication: private main and recovery branches uploaded. GitHub Quality run https://github.com/Leo510621/CoView/actions/runs/45368117596 passed on Python3.10 and3.12, including clean installation, lint, format, tests, build and wheel installation outside checkout.
