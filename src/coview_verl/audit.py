@@ -16,6 +16,9 @@ import math
 from pathlib import Path
 
 
+from collab_vlm.research_plan.protocol import SIGNED_CONTRAST_METRICS, collaboration_contrast
+
+
 class MissingEvidence(ValueError):
     pass
 
@@ -453,7 +456,7 @@ def reused_batch_audit(batch, rows, path_maps):
     }
 
 
-def trajectory_audit(row, *, collaboration_weight=2.0):
+def trajectory_audit(row, *, collaboration_weight=2.0, expected_metric=None, expected_credit=None):
     extra, reward = row.get("extra", {}), row.get("extra", {}).get("reward")
     if (
         extra.get("execution_mode") != "training_rollout"
@@ -500,13 +503,26 @@ def trajectory_audit(row, *, collaboration_weight=2.0):
     task = math.fsum((answer, -format_penalty, -cost))
     j = reward.get("Jswap")
     measured = j is not None
+    credit_source = reward.get("planner_credit", "replacement")
+    use_decision = credit_source == "no_remote" and n and correct and not no_remote
+    decision_delta = None
     if measured:
         j = number(j, "J")
         selected = extra.get("selected_answer")
         probabilities = extra.get("probabilities")
         likelihoods = extra.get("option_log_likelihoods")
         score_audits = extra.get("option_score_audits")
-        names = ("original", "local", "cross", "same")
+        metric = reward.get("contrast_metric")
+        if metric not in SIGNED_CONTRAST_METRICS or (
+            expected_metric is not None and metric != expected_metric
+        ):
+            raise InvalidEvidence("measured contrast differs from configured signed linear metric")
+        if credit_source not in ("replacement", "no_remote") or (
+            expected_credit is not None and credit_source != expected_credit
+        ):
+            raise InvalidEvidence("measured planner credit differs from method configuration")
+        replacements = ("local", "cross", "same")
+        names = ("original", *replacements) + (("no_remote",) if use_decision else ())
         if any(
             not isinstance(value, dict) or set(value) != set(names)
             for value in (probabilities, likelihoods, score_audits)
@@ -546,17 +562,19 @@ def trajectory_audit(row, *, collaboration_weight=2.0):
                     f"{name} normalized P({label})",
                 )
             selected_scores[name] = number(probs[selected], "selected answer probability")
-        controls = [selected_scores[name] for name in names[1:]]
-        if reward.get("contrast_metric") == "signed_linear_mean":
-            expected_j = selected_scores["original"] - math.fsum(controls) / len(controls)
-        else:
-            expected_j = selected_scores["original"] - max(controls)
-        equal(j, expected_j, "signed max-control J")
+        expected_j = collaboration_contrast(
+            selected_scores["original"],
+            {name: selected_scores[name] for name in replacements},
+            metric=metric,
+        )["value"]
+        equal(j, expected_j, "replacement contrast")
         for key, name in zip(("S0", "S1", "S2", "S3"), names):
             if key in reward:
                 equal(reward[key], selected_scores[name], key)
-        if reward.get("contrast_metric") not in ("signed_linear", "signed_linear_mean"):
-            raise InvalidEvidence("measured reward is not the frozen signed-linear contrast")
+        if use_decision:
+            equal(reward.get("S_no_remote"), selected_scores["no_remote"], "S_no_remote")
+            decision_delta = selected_scores["original"] - selected_scores["no_remote"]
+            equal(reward.get("D_no_remote"), decision_delta, "no-remote decision contrast")
     elif n and correct and not no_remote:
         raise InvalidEvidence("active collaboration channel has missing J")
     expected_partner = reward.get("official_partner")
@@ -564,7 +582,8 @@ def trajectory_audit(row, *, collaboration_weight=2.0):
     match = actual_partner == expected_partner if expected_partner is not None else None
     if reward.get("partner_matches") is not match:
         raise InvalidEvidence("recorded partner match disagrees with the executed contract")
-    collaboration = float(j) if n and correct and not no_remote else 0.0
+    credit = decision_delta if use_decision else j
+    collaboration = float(credit) if n and correct and not no_remote else 0.0
     if match is False and collaboration > 0.0:
         collaboration = 0.0
     bonus = collaboration_weight * collaboration
@@ -589,6 +608,7 @@ def trajectory_audit(row, *, collaboration_weight=2.0):
         "contract_valid": extra["contract_valid"],
         "no_remote": no_remote,
         "four_condition_scored": measured,
+        **({"D_no_remote": decision_delta} if use_decision else {}),
         "generation": generation,
         "source": reference(row),
     }
@@ -911,7 +931,16 @@ def audit_run(
             if stage_credit != ("planner_advantages" in probe or "answer_advantages" in probe):
                 raise InvalidEvidence("stage-specific actor receipt and credit scope disagree")
             floor = recorded_collaboration_floor(actor_diagnostic, training)
-            checked = [trajectory_audit(row, collaboration_weight=weight) for row in rows]
+            reward_config = method.get("reward", {})
+            checked = [
+                trajectory_audit(
+                    row,
+                    collaboration_weight=weight,
+                    expected_metric=reward_config.get("contrast_metric"),
+                    expected_credit=reward_config.get("planner_credit", "replacement"),
+                )
+                for row in rows
+            ]
             advantages, diagnostic = batch_advantages(
                 checked,
                 group_size=group_size,

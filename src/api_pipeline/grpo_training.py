@@ -1136,6 +1136,8 @@ async def train_loop(
     checkpoint_saver=None,
 ):
     """Dispatch legacy single-question GRPO or explicit multi-question GDPO."""
+    if getattr(limits, "planner_credit", "replacement") == "no_remote":
+        raise ValueError("no_remote planner credit requires the stage-specific verl actor")
     if loop.advantage_mode == "gdpo_two_channel":
         return await train_loop_gdpo(
             backend,

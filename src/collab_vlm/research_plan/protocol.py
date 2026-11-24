@@ -623,20 +623,21 @@ def _logit(p, eps=CONTRAST_EPS):
     return math.log(p / (1.0 - p))
 
 
-CONTRAST_METRICS = ("linear", "tanh_logit", "linear_mean")
+SIGNED_CONTRAST_METRICS = {
+    "signed_linear": "linear",  # Historical alias for maximum control probability.
+    "signed_linear_max": "linear",
+    "signed_linear_mean": "linear_mean",
+    "signed_linear_min": "linear_min",
+}
+CONTRAST_METRICS = ("linear", "tanh_logit", "linear_mean", "linear_min")
 DEFAULT_CONTRAST_METRIC = "linear"  # PDF reference; D-1 is opt-in by name
 
 
 def collaboration_contrast(
     original, competitors, *, tau=CONTRAST_TAU, eps=CONTRAST_EPS, metric=DEFAULT_CONTRAST_METRIC
 ):
-    """Tanh-squashed log-odds advantage of chosen evidence over the best control.
-
-    Strictly monotonic in every argument, so the binding competitor is identical
-    to the linear S0 - max(Si) form; only the scale changes. The same value is
-    used as the GRPO collaboration term (after the [.]+ clamp) and as the audit
-    metric, so training signal and audit cannot diverge.
-    """
+    """Score the fixed answer against the configured replacement baseline."""
+    metric = SIGNED_CONTRAST_METRICS.get(metric, metric)
     if not competitors:
         raise ValueError("collaboration contrast requires at least one control reading")
     for name, value in (("original", original), *competitors.items()):
@@ -650,31 +651,30 @@ def collaboration_contrast(
     if not math.isfinite(tau) or tau <= 0:
         raise ValueError("contrast tau must be finite and positive")
     if metric not in CONTRAST_METRICS:
-        raise ValueError("contrast metric must be linear or tanh_logit")
-    binding = max(competitors, key=lambda name: competitors[name])
-    # "linear_mean" swaps the strongest substitute for the expected one. The max
-    # absorbs every substitute that happens to be as good as the request, which
-    # biases J toward zero even when the request is genuinely informative.
-    baseline = (
-        math.fsum(competitors.values()) / len(competitors)
-        if metric == "linear_mean"
-        else competitors[binding]
-    )
+        raise ValueError(f"unsupported contrast metric: {metric}")
+    if metric == "linear_mean":
+        binding = None
+        baseline = math.fsum(competitors.values()) / len(competitors)
+    else:
+        select_control = min if metric == "linear_min" else max
+        binding = select_control(competitors, key=competitors.get)
+        baseline = competitors[binding]
     delta = _logit(original, eps) - _logit(baseline, eps)
     linear = original - baseline
     # Both forms are reported on every call so the linear reference stays
     # comparable across versions regardless of which one drives the reward.
     return {
-        "value": linear if metric in ("linear", "linear_mean") else math.tanh(delta / tau),
+        "value": math.tanh(delta / tau) if metric == "tanh_logit" else linear,
         "metric_selected": metric,
+        "baseline_probability": baseline,
         "linear_value": linear,
         "tanh_logit_value": math.tanh(delta / tau),
         "delta_logit": delta,
         "odds_ratio": math.exp(delta) if abs(delta) < 700 else None,
         "binding_condition": binding,
-        "binding_probability": competitors[binding],
+        "binding_probability": baseline if binding is not None else None,
         "original_probability": original,
-        "linear_difference": original - competitors[binding],
+        "linear_difference": linear,
         "tau": tau,
         "epsilon": eps,
     }
@@ -698,6 +698,22 @@ def partner_gated_contrast(contrast: float, partner_matches: bool | None) -> flo
     return min(contrast, 0.0) if partner_matches is False else contrast
 
 
+def measured_planner_channel(reward):
+    """Read the configured *unweighted* credit after necessity and correctness gates."""
+    if reward.get("contrast_metric") not in SIGNED_CONTRAST_METRICS:
+        raise ValueError("active collaboration requires a signed linear contrast")
+    source = reward.get("planner_credit", "replacement")
+    if source not in ("replacement", "no_remote"):
+        raise ValueError(f"unknown planner credit source: {source}")
+    key = "Jswap" if source == "replacement" else "D_no_remote"
+    delta = reward.get(key)
+    if type(delta) not in (float, int) or not math.isfinite(delta):
+        raise ValueError(f"active {key} requires a measured finite number")
+    return partner_gated_contrast(float(delta), reward.get("partner_matches")), (
+        "measured_signed_linear" if source == "replacement" else "measured_no_remote"
+    )
+
+
 def calculate_reward(
     selected_answer: str | None,
     target: str,
@@ -713,6 +729,8 @@ def calculate_reward(
     official_partner: str | None = None,
     requested_partner: str | None = None,
     contrast_metric: str = DEFAULT_CONTRAST_METRIC,
+    planner_credit: str = "replacement",
+    no_remote_probability: float | None = None,
 ) -> dict[str, Any]:
     """Compute the probability reward with an explicit human necessity gate.
 
@@ -767,7 +785,11 @@ def calculate_reward(
         if not isinstance(requested_partner, str) or not requested_partner:
             raise ValueError("a labeled partner requires the actual requested collaborator")
         partner_matches = requested_partner == official_partner
-    signed = contrast_metric in ("signed_linear", "signed_linear_mean")
+    signed = contrast_metric in SIGNED_CONTRAST_METRICS
+    if planner_credit not in ("replacement", "no_remote") or (
+        planner_credit == "no_remote" and not signed
+    ):
+        raise ValueError("no_remote planner credit requires a signed linear contrast")
     correct = selected_answer == target
     if counterfactual_status not in (None, "skipped_wrong_answer"):
         raise ValueError("counterfactual_status must be None or skipped_wrong_answer")
@@ -815,25 +837,33 @@ def calculate_reward(
             if selected_answer in mapping:
                 selected_probabilities[name] = float(mapping[selected_answer])
         if selected_probabilities:
-            # Deviation D-1: tanh-squashed log-odds contrast replaces the linear
-            # probability difference. Strictly monotonic, so the binding control
-            # is unchanged; only the scale is de-compressed near p -> 1.
             contrast = collaboration_contrast(
                 selected_probabilities["original"],
                 {name: selected_probabilities[name] for name in rule.active_controls},
-                metric={"signed_linear": "linear", "signed_linear_mean": "linear_mean"}.get(
-                    contrast_metric, contrast_metric
-                ),
+                metric=contrast_metric,
             )
             jswap = contrast["value"]
     answer_reward = weights.answer * float(correct)
     correctness_gate = correct or not rule.require_correct
+    decision_delta = None
+    if no_remote_probability is not None:
+        if (
+            planner_credit != "no_remote"
+            or type(no_remote_probability) not in (int, float)
+            or not 0 <= no_remote_probability <= 1
+            or "original" not in selected_probabilities
+        ):
+            raise ValueError("a no-remote comparison requires two measured target probabilities")
+        decision_delta = selected_probabilities["original"] - no_remote_probability
+    if planner_credit == "no_remote" and necessity and correctness_gate and decision_delta is None:
+        raise ValueError("active no-remote planner credit requires its local-only reading")
+    planner_signal = decision_delta if planner_credit == "no_remote" else jswap
     ungated_collaboration_reward = (
         0.0
-        if jswap is None
+        if planner_signal is None
         else weights.collaboration
         * float(correctness_gate)
-        * (jswap if signed else max(jswap, 0.0))
+        * (planner_signal if signed else max(planner_signal, 0.0))
     )
     collaboration_gate = None if necessity is None else int(necessity)
     collaboration_bonus_eligible = (
@@ -882,6 +912,15 @@ def calculate_reward(
         "Jswap": jswap,
         "contrast_metric": contrast_metric,
         "collaboration_contrast": contrast,
+        **(
+            {
+                "planner_credit": planner_credit,
+                "S_no_remote": no_remote_probability,
+                "D_no_remote": decision_delta,
+            }
+            if planner_credit == "no_remote"
+            else {}
+        ),
         "counterfactual_status": (
             "skipped_wrong_answer"
             if skipped_wrong_answer

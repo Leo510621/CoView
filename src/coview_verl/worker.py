@@ -401,14 +401,17 @@ class CoViewWorker(ActorRolloutRefWorker):
         from api_pipeline.multi_rollout import episode_rollout
         from collab_vlm.research_plan.protocol import Episode
         from api_pipeline import sample_log
+        from coview_verl.storage import training_attempt_name
 
         started = time.perf_counter()
         step = int(prompts.meta_info.get("global_steps", 0))
         validate = bool(prompts.meta_info.get("validate", False))
         # Validation passes inside a training run get their own prefix, so neither
         # they nor the step-indexed training attempts can be mistaken for the other.
-        prefix = "validation-step" if validate else "step"
-        attempt = self.root / "rollouts" / f"{prefix}-{step:06d}-attempt-{time.time_ns()}"
+        name = training_attempt_name(
+            step, prompts.meta_info.get("coview_attempt_ns", time.time_ns())
+        )
+        attempt = self.root / "rollouts" / ("validation-" + name if validate else name)
         attempt.mkdir(parents=True)
         sample_log.install(attempt / "samples", run_id=f"verl-{step}")
         items, groups = [], {}
@@ -1252,6 +1255,13 @@ class CoViewWorker(ActorRolloutRefWorker):
         from coview_verl.runtime import cpu_no_shard_checkpoint_scope
         from coview_verl.lora_checkpoint import lora_model_checkpoint_scope
 
+        from coview_verl.campaign import checkpoint_receipt
+        from coview_verl.checkpoint_integrity import inspect_checkpoint
+
+        integrity = None
+        if local_path is not None:
+            folder = Path(local_path).resolve().parent
+            integrity = inspect_checkpoint(folder, checkpoint_receipt(folder), verify_payloads=True)
         with lora_model_checkpoint_scope(
             self.actor_module_fsdp, mode="load", base_model_path=self.method["model"]
         ) as model_payload:
@@ -1287,6 +1297,7 @@ class CoViewWorker(ActorRolloutRefWorker):
                 "checkpoint_runtime": checkpoint_runtime,
                 "model_checkpoint": model_payload,
                 "restore_check": restore,
+                "checkpoint_integrity": integrity,
             },
         )
         return result

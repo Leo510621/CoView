@@ -95,7 +95,29 @@ The full campaign also checks that its declared VAL and TEST manifests exist bef
 
 Configuration generation stages both snapshots and publishes `verl-config.yaml` last. If the process is killed between publishing the two files, use a fresh output directory. Resume checks the training event log before appending. A malformed record reports its file and line for repair.
 
+## Checkpoint integrity
+
+After verl finishes saving a checkpoint, CoView hashes the model, optimizer, RNG, data cursor, adapter and other saved files. It publishes `SHA256SUMS` and records the manifest digest in the training event log. The current single-rank actor verifies each listed file before loading any tensors, including for trained-model evaluation. A mismatch names the file and stops the restore. Use an earlier complete checkpoint or a verified backup. Keep the manifest alongside the payloads when copying a checkpoint. To check a copy manually, run `sha256sum -c SHA256SUMS` inside its directory.
+
+For an older checkpoint without a manifest, the original completion receipt and nonempty restart payloads permit a legacy restore. The framework log identifies that case as `legacy_size_only`. Successful byte verification is recorded as `sha256_verified`. An unsealed directory without a completion receipt cannot establish that a save finished.
+
+## Periodic validation after a restart
+
+verl schedules evaluation from the restored global training step. At `test_freq=40`, a training resume from step 120 checks that step's committed validation report before processing step 121. A complete report bound to the restored weights and validation manifest is reusable. A missing or unlinked report is measured with the restored weights. Resuming from step 113 proceeds to the ordinary step-120 validation; it does not backfill measurements for earlier weights. Historical unlinked reports at a due resume may be measured once to establish the association. Separate final evaluation still runs its own pass.
+
 ## Command reference and validation record
+
+### Disk use during training
+
+Before each rollout and checkpoint, the trainer checks free space on the destination filesystem. Below `actor_rollout_ref.coview.min_free_disk_gib` (default 20 GiB) it stops and records the step and available bytes in `disk-space-stop.json`. If the volume refuses writes, the receipt is printed to standard error. This is a free-space check at batch boundaries; writes can still fail within a batch.
+
+At the start of each training step, `rollout_keep_steps` (default 5 under the same config key) retains the preceding five steps' full traces. Only attempts covered by a completed checkpoint in this version qualify for rotation. Steps 1–2, validation attempts and attempts containing a `keep-rollout` marker remain intact. Older eligible attempts keep `trajectories.jsonl` and their event logs; rotation removes their `artifacts/`, `regions/` and `samples/` directories. A `rollout-payloads-retired` marker records that the images and full sample traces are no longer available.
+
+### Commands
+
+The v0.6.1 validation loader uses the entire validation dataset as one batch if `data.val_batch_size` is unset. The CoView worker schedules the evidence requests for the batch concurrently. The composer sets this field to 1 to bound memory and selector concurrency on this runtime.
+
+Frozen base/trained evaluations publish `evaluations/paired-val.json` and `paired-test.json`. Each report matches outcomes by episode ID, counts wins and losses, and gives the accuracy difference, its paired 95% confidence interval (Newcombe method 10), and the two-sided exact McNemar p-value. To compare two new-format passes on the same manifest, use `python -m coview_verl.evaluation BASE_REPORT TRAINED_REPORT`. With 80 questions, one changed answer moves accuracy by 1.25 percentage points. Power depends on the discordant-pair rate and the chosen significance and power levels. Treat intervals as question-level estimates under independent question pairs; repeated views of one scene can introduce dependence. [Paired interval derivation and reference values](https://www.site.uottawa.ca/~nat/Courses/csi5388/Newcombe.1998.pdf)
 
 The console scripts `coview-verl-config`, `coview-verl-launch`, and `coview-verl-train` correspond to `coview_verl.config`, `coview_verl.launch`, and `coview_verl.main`. The config command only writes configuration; launch starts a detached campaign, and train starts a training stage. Their required arguments are respectively `--method-config --bundle-dir --output-root`, `--config --log`, and `--config`.
 

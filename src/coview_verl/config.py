@@ -17,7 +17,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 
+from collab_vlm.research_plan.protocol import SIGNED_CONTRAST_METRICS
+
 from .advantages import DEFAULT_COLLABORATION_RANGE_FLOOR, collaboration_range_floor
+from .storage import DEFAULT_KEEP_STEPS, DEFAULT_MIN_FREE_GIB
 from api_pipeline.vllm_worker import VISION_ATTENTION_PROFILE, VISION_WORKER_CLASS
 
 
@@ -109,6 +112,7 @@ def build_rollout_limits(method):
         reward_cost_weight=reward["communication"],
         reward_format_weight=reward["format"],
         contrast_metric=reward["contrast_metric"],
+        planner_credit=reward.get("planner_credit", "replacement"),
         repeat_score_reads=method["logging"]["repeat_score_reads"],
         replay_policy=method["replay_policy"],
     )
@@ -148,27 +152,16 @@ def _validate_method(method, max_steps):
         raise ValueError("v012 retains the full-support constrained training sampler")
     if rl["kl_coefficient"] != 0.0:
         raise ValueError("the current migration does not introduce a KL objective")
-    accepted_rewards = (
-        {
-            "collaboration": 2.0,
-            "communication": 0.05,
-            "format": 0.1,
-            "contrast_metric": "signed_linear",
-        },
-        {
-            "collaboration": 0.5,
-            "communication": 0.05,
-            "format": 0.1,
-            "contrast_metric": "signed_linear",
-        },
-        {
-            "collaboration": 0.5,
-            "communication": 0.05,
-            "format": 0.1,
-            "contrast_metric": "signed_linear_mean",
-        },
-    )
-    if method["reward"] not in accepted_rewards:
+    reward = method["reward"]
+    keys = {"collaboration", "communication", "format", "contrast_metric"}
+    if (
+        set(reward) - {"planner_credit"} != keys
+        or reward["collaboration"] not in (0.5, 2.0)
+        or reward["communication"] != 0.05
+        or reward["format"] != 0.1
+        or reward["contrast_metric"] not in SIGNED_CONTRAST_METRICS
+        or reward.get("planner_credit", "replacement") not in ("replacement", "no_remote")
+    ):
         raise ValueError("the accepted reward weights and signed linear contrast must be retained")
     limit = (
         training["max_updates"] if max_steps is None else _positive_integer(max_steps, "max_steps")
@@ -260,6 +253,8 @@ def build_options(
         "data.train_max_samples": -1,
         "data.val_max_samples": -1,
         "data.train_batch_size": training["questions_per_update"],
+        # Pinned verl v0.6.1 sends the whole validation split in one batch if unset.
+        # The CoView worker issues the evidence requests in a validation batch concurrently.
         "data.val_batch_size": 1,
         "data.max_prompt_length": max_context,
         "data.max_response_length": response_tokens,
@@ -428,6 +423,12 @@ def build_options(
         "trainer.rollout_data_dir": str(output / "official-rollout-records"),
         "trainer.validation_data_dir": str(output / "official-validation-records"),
         "actor_rollout_ref.coview": {
+            "min_free_disk_gib": _positive_integer(
+                training.get("min_free_disk_gib", DEFAULT_MIN_FREE_GIB), "min_free_disk_gib"
+            ),
+            "rollout_keep_steps": _positive_integer(
+                training.get("rollout_keep_steps", DEFAULT_KEEP_STEPS), "rollout_keep_steps"
+            ),
             "config_path": str(output / "method-config.json"),
             "output_root": str(output),
             "deadline_unix": float(deadline_unix),

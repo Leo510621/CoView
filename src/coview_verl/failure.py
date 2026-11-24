@@ -28,7 +28,7 @@ def classify_failure(error):
     return {"retry_class": kind, "selector_reason": reason}
 
 
-def _write(path, value):
+def write_failure_receipt(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")
@@ -46,7 +46,7 @@ def record_worker_failure(root, driver_pid, error, global_step, selector_archive
         "selector_archive": str(selector_archive),
         **classify_failure(error),
     }
-    _write(Path(root) / f"worker-failure-driver-{driver_pid}.json", receipt)
+    write_failure_receipt(Path(root) / f"worker-failure-driver-{driver_pid}.json", receipt)
     return receipt
 
 
@@ -63,5 +63,5 @@ def record_stage_failure(root, driver_pid, error):
             "selector_reason": None,
         }
     receipt["at"] = datetime.now(timezone(timedelta(hours=8))).isoformat()
-    _write(Path(root) / "stage-failure.json", receipt)
+    write_failure_receipt(Path(root) / "stage-failure.json", receipt)
     return receipt

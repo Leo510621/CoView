@@ -14,21 +14,15 @@ import os
 from pathlib import Path
 import re
 
+from .checkpoint_integrity import MANIFEST, REQUIRED_FILES, RETIREMENT_FILE, checkpoint_payload
+from .provenance import sha256_file
 
-REQUIRED_FILES = (
-    "data.pt",
-    "actor/model_world_size_1_rank_0.pt",
-    "actor/optim_world_size_1_rank_0.pt",
-    "actor/extra_state_world_size_1_rank_0.pt",
-    "actor/lora_adapter/adapter_model.safetensors",
-    "actor/lora_adapter/adapter_config.json",
-)
+
 RETIRABLE_FILES = (
     "actor/model_world_size_1_rank_0.pt",
     "actor/optim_world_size_1_rank_0.pt",
     "actor/lora_adapter/adapter_model.safetensors",
 )
-RETIREMENT_FILE = "checkpoint-retirement.json"
 
 
 def _now():
@@ -70,28 +64,12 @@ def _owned(path, checkpoint_root):
     return path.is_dir()
 
 
-def _payload(folder, relative, *, missing_ok=False):
-    relative = Path(relative)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise ValueError("checkpoint inventory contains an unsafe path")
-    path = folder / relative
-    if path.resolve() != path or any(
-        p.is_symlink() for p in (path, *path.parents) if p != folder.parent
-    ):
-        raise ValueError("checkpoint payload must not traverse a symlink")
-    if missing_ok and not path.exists():
-        return path
-    if not path.is_file() or path.stat().st_size <= 0:
-        raise ValueError("checkpoint payload missing or empty: " + str(path))
-    return path
-
-
 def _validated(folder, trainer_rows, worker_rows):
     step = int(folder.name.removeprefix("global_step_"))
     trainers = [
         row
         for row in trainer_rows
-        if row.get("event") == "official_checkpoint_complete"
+        if row.get("event") in ("official_checkpoint_complete", "official_checkpoint_save_started")
         and row.get("checkpoint") == str(folder)
         and row.get("global_step") == step
     ]
@@ -101,7 +79,7 @@ def _validated(folder, trainer_rows, worker_rows):
         if row.get("event") == "official_checkpoint_saved"
         and row.get("path") == str(folder / "actor")
     ]
-    if not trainers or not workers:
+    if not trainers or trainers[-1]["event"] != "official_checkpoint_complete" or not workers:
         raise ValueError("checkpoint has no completed trainer/worker receipts")
     trainer, worker = trainers[-1], workers[-1]
     if (
@@ -125,7 +103,15 @@ def _validated(folder, trainer_rows, worker_rows):
         or not set(REQUIRED_FILES) <= set(files)
     ):
         raise ValueError("checkpoint lacks its complete model/optimizer/RNG/data inventory")
-    inventory = [{"path": name, "bytes": _payload(folder, name).stat().st_size} for name in files]
+    if "sha256sums" in trainer:
+        if (
+            MANIFEST not in files
+            or sha256_file(checkpoint_payload(folder, MANIFEST)) != trainer["sha256sums"]
+        ):
+            raise ValueError("SHA256SUMS differs from the checkpoint completion receipt")
+    inventory = [
+        {"path": name, "bytes": checkpoint_payload(folder, name).stat().st_size} for name in files
+    ]
     return {
         "checkpoint": str(folder),
         "global_step": step,
@@ -280,7 +266,7 @@ def retain_complete_checkpoints(run_root, checkpoint_root, current_checkpoint):
                 "first-two-update checkpoint retirement requires the completed migration gate"
             )
         for name in RETIRABLE_FILES:
-            _payload(folder, name, missing_ok=True)
+            checkpoint_payload(folder, name, missing_ok=True)
     retired_paths = []
     for folder, retirement in retiring:
         # Durable intent before the first unlink allows a narrowly scoped resume
@@ -288,7 +274,7 @@ def retain_complete_checkpoints(run_root, checkpoint_root, current_checkpoint):
         _write_atomic(folder / RETIREMENT_FILE, retirement)
         removed_bytes = 0
         for name in RETIRABLE_FILES:
-            path = _payload(folder, name, missing_ok=True)
+            path = checkpoint_payload(folder, name, missing_ok=True)
             if path.exists():
                 removed_bytes += path.stat().st_size
                 path.unlink()

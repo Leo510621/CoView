@@ -22,23 +22,17 @@ import csv
 import io
 import json
 import math
-import sys
 from pathlib import Path
 
-sys.path.insert(0, "/home/news1/learning to colloborate/coview/implementation/source/src")
-from coview_verl.data import read_canonical_manifest          # noqa: E402
-from coview_verl.sentinel import _choice, _needs_collaboration, collaborator_sentinel  # noqa: E402
+from coview_verl.data import read_canonical_manifest
+from coview_verl.evaluation import answer_correct as correct
+from coview_verl.sentinel import _choice, _needs_collaboration, collaborator_sentinel
 
 STRATA = (("local", False), ("collaboration", True))
 
 
 def rate(part, whole):
     return part / whole if whole else None
-
-
-def correct(extra):
-    """main._validate's definition: a valid answer equal to the target."""
-    return bool(extra.get("answer_valid")) and extra.get("selected_answer") == extra.get("target")
 
 
 def stratum(items):

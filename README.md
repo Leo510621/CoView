@@ -25,7 +25,7 @@ These commands install development dependencies from package registries. For a p
 | Location | Purpose |
 | --- | --- |
 | `src/collab_vlm/` | Episode and collaboration protocols, evidence geometry, inference and scoring helpers |
-| `src/api_pipeline/` | Prompts, constrained actions, evidence selection, rollouts, and trace records |
+| `src/api_pipeline/` | Core inference and rollout engine for both local and hosted selectors. The historical import name is retained for existing runs. |
 | `src/coview_verl/` | verl integration, rewards and advantages, actor replay, checkpoints, and campaign orchestration |
 | `tests/` | Regression tests and optional integration checks |
 | `patches/verl-v0.6.1/verl/` | Four recovered upstream overlays and a version marker; apply to a complete external verl checkout |

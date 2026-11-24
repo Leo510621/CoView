@@ -102,7 +102,9 @@ class Backend:
         self.readings.append((request_id, prompt, generation, labels, sampling))
         if name == self.fail:
             raise TaggedAnswerScoringError("generation has no reliable answer label: fixture")
-        probability = {"original": 0.8, "local": 0.4, "cross": 0.2, "same": 0.3}[name]
+        probability = {"original": 0.8, "local": 0.4, "cross": 0.2, "same": 0.3, "no_remote": 0.9}[
+            name
+        ]
         return {
             "actor_version": 7,
             "log_likelihoods": {"A": math.log(1 - probability), "B": math.log(probability)},
@@ -136,7 +138,16 @@ class Helper:
 
 
 class RolloutScheduleTests(unittest.TestCase):
-    def run_rollout(self, *, necessity=True, target="B", fail=None, session=True):
+    def run_rollout(
+        self,
+        *,
+        necessity=True,
+        target="B",
+        fail=None,
+        session=True,
+        credit="replacement",
+        accuracy_only=False,
+    ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             image = root / "source.png"
@@ -158,8 +169,11 @@ class RolloutScheduleTests(unittest.TestCase):
                 answer_tokens=256,
                 reward_collaboration_weight=2,
                 contrast_metric="signed_linear",
+                planner_credit=credit,
             )
-            result = asyncio.run(episode_rollout(backend, Helper(root), episode, limits))
+            result = asyncio.run(
+                episode_rollout(backend, Helper(root), episode, limits, accuracy_only=accuracy_only)
+            )
             return result, backend
 
     def test_all_generations_precede_scores_and_preserve_actions_and_reward(self):
@@ -197,6 +211,103 @@ class RolloutScheduleTests(unittest.TestCase):
                 sampling, {k: v for k, v in generation.sampling.items() if k != "seed"}
             )
             self.assertEqual(labels, ("A", "B"))
+
+    def test_no_remote_credit_uses_only_original_local_pixels_and_replaces_j(self):
+        from coview_verl.advantages import channels_from_reward
+        from api_pipeline.live_training import gdpo_group_components
+
+        result, backend = self.run_rollout(credit="no_remote")
+        orig = backend.readings[0][1]
+        name, prompt, generated, labels, sampling = backend.readings[-1]
+        self.assertTrue(name.endswith("/no_remote"))
+        self.assertEqual(len(prompt.images), 1)
+        np.testing.assert_array_equal(prompt.images[0], orig.images[0])
+        self.assertNotIn("Image 2:", prompt.prompt_text)
+        self.assertIn("Is the handle visible?", prompt.prompt_text)
+        self.assertEqual(backend.generated[-1][2], generated)
+        self.assertEqual(len(backend.generated), 6)
+        self.assertEqual(result.extra["diagnostic_answer_generations"], 4)
+        self.assertFalse(result.extra["condition_answers"]["no_remote"]["training_action"])
+        reward = result.extra["reward"]
+        self.assertAlmostEqual(reward["Jswap"], 0.4)
+        self.assertAlmostEqual(reward["D_no_remote"], -0.1)
+        self.assertAlmostEqual(reward["collaboration_reward"], -0.2)
+        self.assertAlmostEqual(result.reward, 1 - 0.05 / 8 - 0.2)
+        self.assertAlmostEqual(channels_from_reward(reward)[1], -0.1)
+        self.assertAlmostEqual(
+            gdpo_group_components([result] * 2)["collaboration_channel"][0], -0.1
+        )
+        self.assertEqual(result.mask, [1, 0, 0, 1])
+        self.assertEqual(result.extra["retrieval_calls"], 0)
+
+    def test_legacy_scalar_actor_cannot_apply_no_remote_credit_to_answer_tokens(self):
+        from api_pipeline.qwen_runtime import update_grpo
+
+        with self.assertRaisesRegex(ValueError, "stage-specific"):
+            update_grpo(
+                None,
+                [],
+                Limits(contrast_metric="signed_linear", planner_credit="no_remote"),
+                None,
+                0,
+            )
+
+    def test_sample_report_uses_active_credit_for_budget_and_contested_rewards(self):
+        from api_pipeline.sample_log import assess_quality
+
+        result, _ = self.run_rollout(credit="no_remote")
+        reward = result.extra["reward"]
+        reward["budget"] = "1/2"
+        result.extra["retrieval"]["unresolved_control_contradictions"] = ["unclear"]
+        self.assertIn("budget_inflation", assess_quality(result.extra)["flags"])
+        self.assertNotIn(
+            "positive_bonus_with_contested_control", assess_quality(result.extra)["flags"]
+        )
+
+    def test_no_remote_credit_is_recomputed_from_condition_scores_in_audit(self):
+        from coview_verl.audit import trajectory_audit, InvalidEvidence
+
+        result, backend = self.run_rollout(credit="no_remote")
+        row = {
+            "extra": result.extra,
+            "actor_version": backend.actor_version,
+            "reward": result.reward,
+            "_source": "fixture",
+            "_line": 1,
+            "at": "fixture",
+        }
+        with patch("coview_verl.audit.generation_audit", return_value={}):
+            checked = trajectory_audit(row, expected_credit="no_remote")
+            self.assertAlmostEqual(checked["C"], -0.1)
+            self.assertAlmostEqual(checked["J"], 0.4)
+            with self.assertRaisesRegex(InvalidEvidence, "planner credit"):
+                trajectory_audit(row, expected_credit="replacement")
+            result.extra["reward"]["D_no_remote"] = 0.4
+            with self.assertRaisesRegex(InvalidEvidence, "no-remote decision contrast"):
+                trajectory_audit(row)
+
+    def test_accuracy_evaluation_does_not_run_decision_counterfactual(self):
+        result, backend = self.run_rollout(credit="no_remote", accuracy_only=True)
+        self.assertFalse(backend.readings)
+        self.assertFalse(result.extra["training_eligible"])
+        self.assertEqual(len(backend.generated), 2)
+
+    def test_missing_no_remote_reading_is_ineligible_and_zero_gate_skips_it(self):
+        result, backend = self.run_rollout(fail="no_remote", credit="no_remote")
+        self.assertIsNone(result.reward)
+        self.assertFalse(result.extra["training_eligible"])
+        self.assertEqual(result.extra["option_score_audits"]["no_remote"]["status"], "unmeasured")
+        self.assertAlmostEqual(result.extra["reward"]["Jswap"], 0.4)
+        self.assertIsNone(result.extra["reward"]["D_no_remote"])
+        self.assertEqual(result.extra["replacement_status"], "computed")
+        self.assertEqual(
+            result.extra["reward"]["counterfactual_status"], "unmeasured_no_remote_score"
+        )
+        for kwargs in ({"target": "A"}, {"necessity": False}):
+            result, backend = self.run_rollout(credit="no_remote", **kwargs)
+            self.assertFalse(any(name.endswith("no_remote") for name in backend.events))
+            self.assertEqual(result.extra["reward"]["collaboration_reward"], 0)
+            self.assertIsNone(result.extra["reward"].get("D_no_remote"))
 
     def test_necessity_gate_still_measures_every_condition(self):
         # A correct answer keeps all four conditions even when the necessity

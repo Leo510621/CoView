@@ -139,6 +139,20 @@ def test_campaign_trains_and_evaluates_at_its_declared_target(
 
     def evaluate(stage, root, name, deadline):
         evaluations.append((name, stage.trainer.resume_from_path, list(stage.data.val_files)))
+        folder = Path(stage.actor_rollout_ref.coview.output_root)
+        (folder / "validation-metrics.json").write_text(
+            json.dumps(
+                {
+                    "official_validation_finished": True,
+                    "manifest": list(stage.data.val_files),
+                    "expected_cases": 1,
+                    "completed_unique_cases": 1,
+                    "episode_ids": ["q"],
+                    "correct": 1,
+                    "correct_by_episode": {"q": True},
+                }
+            )
+        )
 
     monkeypatch.setattr(campaign, "run_training_stage", train)
     monkeypatch.setattr(campaign, "run_stage", evaluate)
@@ -152,6 +166,9 @@ def test_campaign_trains_and_evaluates_at_its_declared_target(
     monkeypatch.setattr("coview_verl.audit.audit_run", audit)
     invoke(monkeypatch, tmp_path, config)
     assert steps == expected
+    assert (
+        json.loads((tmp_path / "evaluations" / "paired-test.json").read_text())["both_correct"] == 1
+    )
     final = str(tmp_path / "checkpoints" / f"global_step_{target}")
     assert evaluations == [
         ("evaluate-base-val", None, [str(tmp_path / "val.jsonl")]),
