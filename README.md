@@ -2,9 +2,7 @@
 
 # Multi-UAV visual question answering
 
-CoView trains a visual policy to select evidence from its own image and decide when to request another UAV’s view. When the policy asks for help, it names a collaborator, describes what it needs and sets an area budget. A separate selector returns a crop within that budget. The policy answers using the selected evidence.
-
-Training uses verl and vLLM. Feedback covers answer correctness, the contribution of the requested evidence, communication cost and output format.
+CoView trains a model to answer questions from one UAV’s view and request visual evidence from another when needed.
 
 ## Start here
 
