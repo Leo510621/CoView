@@ -15,6 +15,9 @@ def main():
     parser.add_argument("--log", required=True)
     parser.add_argument("--continue-full-from")
     args = parser.parse_args()
+    from coview_verl.campaign import load_campaign_config
+
+    load_campaign_config(args.config)  # Report a cap mismatch before detaching the campaign.
     env = os.environ.copy()
     env.pop("DASHSCOPE_API_KEY", None)
     # Offline by default: it needs no account and can be synced later with

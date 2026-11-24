@@ -85,9 +85,15 @@ The current [GPU requirements](../requirements-gpu.txt) preserve target versions
 
 Original datasets/images, policy models/tokenizers/processors, selector service, and trusted checkpoint artifacts remain external. `COVIEW_MODEL_PATH` and `COVIEW_DATA_BUNDLE` select local artifacts for the relevant integration tests; `COVIEW_VERL_SOURCE` selects the complete patched checkout. See [test prerequisites](../tests/README.md). Integration tests require explicit `--run-integration` opt-in and fail when requested prerequisites are unavailable.
 
-The historical data helpers and composer default to 1,200/150/150 episodes and 1,948 training visits. These are code defaults, not a claim that every archived server profile uses one experiment protocol. `recovery-materials/server-2026-11-24/` separately retains `method-config.json`, `method-config-next.json`, and `profiles-next-run.json`; their batching, reward/advantage settings, schedule references, and machine paths must be reviewed together. The next-run profile is not validated by the historical composer example.
+The composer reads split counts and scheduled training visits from the prepared bundle's `data-manifest.json`. With no bundle receipt, it uses the historical defaults of 1,200/150/150 episodes and 1,948 visits. `recovery-materials/server-2026-11-24/` separately retains `method-config.json`, `method-config-next.json`, and `profiles-next-run.json`; check their batching, reward settings, schedule references, and machine paths together.
 
-The launcher sets `CUDA_VISIBLE_DEVICES=0`. Relevant compatibility scopes assume a single-rank FSDP1 `NO_SHARD` worker with original parameters. The campaign still runs its first-update gate, restored second-update gate, then a hardcoded 974-step stage and frozen evaluations. **Composing with `--max-steps 1` does not bound the campaign.** Reconcile the campaign and actual profile before launching a different schedule or GPU topology.
+The launcher sets `CUDA_VISIBLE_DEVICES=0`. The supported worker uses single-rank FSDP1 `NO_SHARD` with original parameters.
+
+Use `coview-verl-train --config PATH` for a bounded stage such as the one-step configuration above. For a full campaign, the trainer and optimizer limits must match the method's `training.max_updates`, and the batches must cover the full visit schedule. The historical 1,948 visits at two questions per update yield 974 steps. The launcher checks these values before starting a worker. It runs the first update, restores for the second, and verifies both using the configured number of questions and rollouts. Final evaluation requires the declared last step's completion record and restart files.
+
+The full campaign also checks that its declared VAL and TEST manifests exist before training. On the recovered server the archived 270-step profile's `data-v3-curriculum` directory contains TRAIN and VAL only. That profile needs its original TEST manifest for final evaluation.
+
+Configuration generation stages both snapshots and publishes `verl-config.yaml` last. If the process is killed between publishing the two files, use a fresh output directory. Resume checks the training event log before appending. A malformed record reports its file and line for repair.
 
 ## Command reference and validation record
 

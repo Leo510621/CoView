@@ -15,9 +15,8 @@ from collections import Counter
 import json
 from pathlib import Path
 import random
-import shutil
 
-from coview_verl.data import read_canonical_manifest
+from coview_verl.data import read_canonical_manifest, write_manifest_snapshot
 
 
 # Level 3 (12 questions) is capped at 8 passes, UniMax-style: the smallest
@@ -166,15 +165,16 @@ def schedule_report(
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--train", required=True, help="full source TRAIN manifest")
-    parser.add_argument("--val", required=True, help="source VAL manifest, copied unchanged")
+    parser.add_argument("--val", required=True, help="source VAL manifest")
     parser.add_argument("--output", required=True)
     parser.add_argument("--seed", type=int, default=SEED)
     args = parser.parse_args(argv)
     output = Path(args.output).expanduser().resolve()
     if output.exists():
         raise FileExistsError("move the previous bundle aside first: " + str(output))
-    rows = read_canonical_manifest(args.train)
-    val_ids = {row["episode_id"] for row in read_canonical_manifest(args.val)}
+    rows = read_canonical_manifest(args.train, expected_split="train")
+    val_rows = read_canonical_manifest(args.val, expected_split="val")
+    val_ids = {row["episode_id"] for row in val_rows}
     if val_ids & {row["episode_id"] for row in rows}:
         raise ValueError("TRAIN and VAL share an episode ID")
     schedule = build_schedule(rows, seed=args.seed)
@@ -182,8 +182,8 @@ def main(argv=None):
     if not report["valid"]:
         raise ValueError("schedule failed validation: " + json.dumps(report))
     output.mkdir(parents=True)
-    shutil.copyfile(args.train, output / "train.jsonl")
-    shutil.copyfile(args.val, output / "val.jsonl")
+    write_manifest_snapshot(output / "train.jsonl", rows)
+    write_manifest_snapshot(output / "val.jsonl", val_rows)
     (output / "train-schedule.json").write_text(
         json.dumps(schedule, ensure_ascii=False, indent=2) + "\n"
     )

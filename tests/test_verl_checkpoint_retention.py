@@ -158,12 +158,50 @@ class RetentionTests(unittest.TestCase):
         self.gate()
         self.assertEqual(self.retain(three)["retired"], [str(one)])
 
+    def test_retirement_requires_a_gate_for_two_checkpoints_of_this_run(self):
+        one, two, three = (self.checkpoint(step) for step in (1, 2, 3))
+        foreign = self.root.parent / "another-run"
+        gate_file = self.root / "migration-gate.json"
+        for run, paths in (
+            (foreign, [foreign / "checkpoints" / p.name for p in (one, two)]),
+            (foreign, [one, two]),
+            (self.root, [one, foreign / "checkpoints" / two.name]),
+            (self.root, [one, one]),
+            (self.root, [two, one]),
+            (self.root, [one, three]),
+            (self.root, [None, None]),
+        ):
+            with self.subTest(run=run, paths=paths):
+                self.gate()
+                gate = json.loads(gate_file.read_text())
+                gate["run_roots"] = [str(run)]
+                for row, path in zip(gate["updates"], paths):
+                    row["checkpoint"] = {"checkpoint": str(path)} if path else {}
+                gate_file.write_text(json.dumps(gate))
+                with self.assertRaisesRegex(RuntimeError, "migration gate"):
+                    self.retain(three)
+                self.assert_complete(one)
+                self.assertFalse((one / RETIREMENT_FILE).exists())
+        self.gate()
+        gate = json.loads(gate_file.read_text())
+        gate["run_roots"] = [str(self.root)]
+        gate_file.write_text(json.dumps(gate))
+        self.assertEqual(self.retain(three)["retired"], [str(one)])
+
     def test_post_gate_skipped_step_with_optimizer_two_retires_normally(self):
         one, two = self.checkpoint(1), self.checkpoint(2)
         self.retain(two)
         self.gate()
         # Step 3 advances the fixed schedule but skips a zero-advantage update.
         three = self.checkpoint(3, optimizer_steps=2)
+        gate_file = self.root / "migration-gate.json"
+        gate = json.loads(gate_file.read_text())
+        gate["updates"][1].update(global_step=2, checkpoint={"checkpoint": str(three)})
+        gate_file.write_text(json.dumps(gate))
+        with self.assertRaisesRegex(RuntimeError, "migration gate"):
+            self.retain(three)
+        self.assert_complete(one)
+        self.gate()
         self.assertEqual(self.retain(three)["retired"], [str(one)])
         four = self.checkpoint(4, optimizer_steps=3)
         self.assertEqual(self.retain(four)["retired"], [str(two)])

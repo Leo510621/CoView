@@ -136,7 +136,7 @@ def _validated(folder, trainer_rows, worker_rows):
     }
 
 
-def _gate_reviewed_paths(root):
+def _gate_reviewed_paths(root, worker_rows):
     path = root / "migration-gate.json"
     if not path.is_file():
         return set()
@@ -144,12 +144,35 @@ def _gate_reviewed_paths(root):
     updates = gate.get("updates", [])
     if (
         gate.get("decision") != "pass"
+        or gate.get("run_roots", [str(root)]) != [str(root)]
         or len(updates) != 2
         or {row.get("optimizer_steps") for row in updates} != {1, 2}
         or not gate.get("restore_and_generation")
     ):
         return set()
-    return {row.get("checkpoint", {}).get("checkpoint") for row in updates}
+    saved_steps = {
+        row["path"]: row.get("optimizer_steps")
+        for row in worker_rows
+        if row.get("event") == "official_checkpoint_saved" and isinstance(row.get("path"), str)
+    }
+    reviewed = set()
+    for update in updates:
+        checkpoint = update.get("checkpoint", {}).get("checkpoint")
+        if not isinstance(checkpoint, str) or not _owned(checkpoint, root / "checkpoints"):
+            return set()
+        step = update["optimizer_steps"]
+        saved = saved_steps.get(str(Path(checkpoint) / "actor"))
+        if type(step) is not int or type(saved) is not int or step != saved:
+            return set()
+        # Current audits also record the schedule step. Later zero-variance
+        # checkpoints can share this optimizer count but occur at a different step.
+        if (
+            "global_step" in update
+            and Path(checkpoint).name != f"global_step_{update['global_step']}"
+        ):
+            return set()
+        reviewed.add(checkpoint)
+    return reviewed
 
 
 def retain_complete_checkpoints(run_root, checkpoint_root, current_checkpoint):
@@ -216,7 +239,7 @@ def retain_complete_checkpoints(run_root, checkpoint_root, current_checkpoint):
         raise ValueError("retention must follow the newest complete checkpoint")
     kept = complete[-2:]
     kept_paths = {row["checkpoint"] for row in kept}
-    reviewed = _gate_reviewed_paths(root)
+    reviewed = _gate_reviewed_paths(root, workers)
     retiring = [
         (
             Path(row["checkpoint"]),

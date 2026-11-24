@@ -16,6 +16,48 @@ import time
 NETWORK_RETRY_SECONDS = 1800
 
 
+def load_campaign_config(path):
+    """A full campaign may evaluate only at the endpoint declared by the method."""
+    from omegaconf import OmegaConf
+
+    base = OmegaConf.load(path)
+    method_path = Path(base.actor_rollout_ref.coview.config_path)
+    target = json.loads(method_path.read_text())["training"]["max_updates"]
+    limits = (
+        base.trainer.total_training_steps,
+        base.actor_rollout_ref.actor.optim.total_training_steps,
+    )
+    if (
+        type(target) is not int
+        or target < 2
+        or any(type(n) is not int or n != target for n in limits)
+    ):
+        raise ValueError(
+            "Full campaign requires trainer and optimizer step limits equal to the method's "
+            "max_updates (at least two for the restore gate). Use coview-verl-train for a bounded stage."
+        )
+    visits = json.loads(Path(base.data.coview_train_schedule).read_text(encoding="utf-8"))
+    questions = base.data.train_batch_size
+    sample_limit = base.data.get("train_max_samples", -1)
+    if (
+        not isinstance(visits, list)
+        or type(questions) is not int
+        or questions < 1
+        or target * questions != len(visits)
+        or 0 < sample_limit < len(visits)
+    ):
+        raise ValueError(
+            "Final evaluation requires the full visit schedule: max_updates times train_batch_size "
+            "must cover all visits without truncation. Use coview-verl-train for a bounded stage."
+        )
+    for manifest in (*base.data.val_files, base.actor_rollout_ref.coview.test_manifest):
+        if not Path(manifest).is_file():
+            raise FileNotFoundError(
+                f"Full campaign requires the declared evaluation manifest: {manifest}"
+            )
+    return base
+
+
 class StageFailure(RuntimeError):
     def __init__(self, name, code, driver_pid, receipt=None):
         super().__init__(
@@ -62,38 +104,45 @@ def transient_network_failure(error):
     return isinstance(reason, str) and re.fullmatch(r"http_5\d\d", reason) is not None
 
 
-def latest_complete_checkpoint(root, maximum_step, *, declared_parent_step0=None):
-    """Use completion receipts, not a directory name or partially-written file."""
-    root = Path(root).resolve()
+def _checkpoint_receipts(root):
+    """Read this run's completion events and verify the log is safe for the next append."""
     records = root / "trainer-events.jsonl"
-    candidates = []
-    if records.is_file():
-        lines = records.read_text().splitlines(keepends=True)
-        for index, line in enumerate(lines):
+    receipts = {}
+    if not records.is_file():
+        return receipts
+    with records.open("rb") as stream:
+        for number, line in enumerate(stream, 1):
             if not line.strip():
                 continue
+            if not line.endswith(b"\n"):
+                raise ValueError(
+                    f"{records}:{number}: unterminated receipt; repair the log before resuming"
+                )
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
-                if index == len(lines) - 1 and not line.endswith("\n"):
-                    break
-                raise
+            except (json.JSONDecodeError, UnicodeDecodeError) as error:
+                raise ValueError(f"{records}:{number}: malformed receipt") from error
+            if not isinstance(row, dict):
+                raise ValueError(f"{records}:{number}: expected a receipt object")
             step = row.get("global_step")
             if row.get("event") != "official_checkpoint_complete" or type(step) is not int:
                 continue
-            if not 0 <= step <= maximum_step:
-                continue
-            path = Path(row.get("checkpoint", "")).resolve()
-            if path != root / "checkpoints" / f"global_step_{step}":
-                continue
-            try:
-                complete_checkpoint(path)
-            except ValueError:
-                continue
-            candidates.append((step, path))
-    if candidates:
-        step, path = max(candidates, key=lambda value: value[0])
-        return path, step
+            raw_path = row.get("checkpoint")
+            expected = root / "checkpoints" / f"global_step_{step}"
+            if isinstance(raw_path, str) and Path(raw_path).resolve() == expected:
+                receipts[step] = expected
+    return receipts
+
+
+def latest_complete_checkpoint(root, maximum_step, *, declared_parent_step0=None):
+    """Use completion receipts, not a directory name or partially-written file."""
+    root = Path(root).resolve()
+    receipts = _checkpoint_receipts(root)
+    for step in sorted((n for n in receipts if 0 <= n <= maximum_step), reverse=True):
+        try:
+            return complete_checkpoint(receipts[step]), step
+        except ValueError:
+            continue
     if declared_parent_step0 is not None:
         path = Path(declared_parent_step0).resolve()
         if path.name != "global_step_0":
@@ -228,8 +277,15 @@ def validate_full_resume(config, original_stage, root, checkpoint, *, now=None):
     if checkpoint.parent != root / "checkpoints" or match is None:
         raise ValueError("continuation checkpoint must belong to this exact run root")
     step = int(match.group(1))
-    if not 2 <= step <= 974:
-        raise ValueError("full continuation requires a schedule checkpoint from step 2 through 974")
+    target = config["trainer"]["total_training_steps"]
+    if target != original_stage["actor_rollout_ref"]["actor"]["optim"]["total_training_steps"]:
+        raise ValueError(
+            "continuation must retain the campaign endpoint recorded at the first gate"
+        )
+    if not 2 <= step <= target:
+        raise ValueError(
+            f"full continuation requires a schedule checkpoint from step 2 through {target}"
+        )
     expected = deepcopy(original_stage)
     old_deadline = original_stage["actor_rollout_ref"]["coview"]["deadline_unix"]
     new_deadline = config["actor_rollout_ref"]["coview"]["deadline_unix"]
@@ -266,18 +322,7 @@ def validate_full_resume(config, original_stage, root, checkpoint, *, now=None):
             "evaluation has already started; preserve incomplete evidence, never repeat final TEST"
         )
     complete_checkpoint(checkpoint)
-    records = root / "trainer-events.jsonl"
-    found = False
-    if records.is_file():
-        for line in records.read_text().splitlines():
-            row = json.loads(line)
-            if (
-                row.get("event") == "official_checkpoint_complete"
-                and row.get("global_step") == step
-                and Path(row.get("checkpoint", "")).resolve() == checkpoint
-            ):
-                found = True
-    if not found:
+    if _checkpoint_receipts(root).get(step) != checkpoint:
         raise ValueError("checkpoint lacks its recorded official completion receipt")
     return checkpoint, step
 
@@ -330,7 +375,12 @@ def run_stage(config, root, name, deadline):
 def evaluate_frozen(base, root, deadline):
     from omegaconf import OmegaConf
 
-    final = root / "checkpoints" / "global_step_974"
+    target = base.trainer.total_training_steps
+    final, step = latest_complete_checkpoint(root, target)
+    if step != target:
+        raise RuntimeError(
+            f"final evaluation requires the completed checkpoint at step {target}; found {step}"
+        )
     freeze = {
         "final_checkpoint": str(final),
         "base_model": base.actor_rollout_ref.model.path,
@@ -340,7 +390,8 @@ def evaluate_frozen(base, root, deadline):
         "same_method_config": base.actor_rollout_ref.coview.config_path,
         "test_runs_per_model": 1,
     }
-    (root / "frozen-final-protocol.json").write_text(json.dumps(freeze, indent=2) + "\n")
+    with (root / "frozen-final-protocol.json").open("x") as stream:
+        stream.write(json.dumps(freeze, indent=2) + "\n")
     for split in ("val", "test"):
         for model in ("base", "trained"):
             cfg = OmegaConf.create(OmegaConf.to_container(base, resolve=True))
@@ -374,11 +425,9 @@ def continue_full(base, root, checkpoint, deadline):
         checkpoint,
     )
     full = OmegaConf.create(OmegaConf.to_container(base, resolve=True))
-    full.trainer.total_training_steps = 974
-    full.actor_rollout_ref.actor.optim.total_training_steps = 974
     full.trainer.resume_mode = "resume_path"
     full.trainer.resume_from_path = str(restored)
-    if step < 974:
+    if step < full.trainer.total_training_steps:
         name = "full-fixed-schedule-resume-" + str(time.time_ns())
         run_training_stage(full, root, name, deadline)
     evaluate_frozen(full, root, deadline)
@@ -391,7 +440,7 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--continue-full-from")
     args = parser.parse_args()
-    base = OmegaConf.load(args.config)
+    base = load_campaign_config(args.config)
     root = Path(base.actor_rollout_ref.coview.output_root)
     deadline = float(base.actor_rollout_ref.coview.deadline_unix)
     try:
@@ -426,21 +475,24 @@ def main():
         second.trainer.resume_mode = "resume_path"
         second.trainer.resume_from_path = str(checkpoint)
         run_training_stage(second, root, "gate-restored-update", deadline)
-        from coview_verl.audit import audit
+        from coview_verl.audit import audit_run
 
-        evidence = audit(root)
+        evidence = audit_run(
+            [root],
+            group_size=base.actor_rollout_ref.rollout.n,
+            questions_per_update=base.data.train_batch_size,
+        )
         (root / "migration-gate.json").write_text(json.dumps(evidence, indent=2) + "\n")
         if evidence.get("decision") != "pass":
             raise RuntimeError(
                 "actual two-update migration evidence did not pass; see migration-gate.json"
             )
-        full = OmegaConf.create(OmegaConf.to_container(base, resolve=True))
-        full.trainer.total_training_steps = 974
-        full.actor_rollout_ref.actor.optim.total_training_steps = 974
-        full.trainer.resume_mode = "resume_path"
-        full.trainer.resume_from_path = str(root / "checkpoints" / "global_step_2")
-        run_training_stage(full, root, "full-fixed-schedule", deadline)
-        evaluate_frozen(full, root, deadline)
+        if base.trainer.total_training_steps > 2:
+            full = deepcopy(base)
+            full.trainer.resume_mode = "resume_path"
+            full.trainer.resume_from_path = str(root / "checkpoints" / "global_step_2")
+            run_training_stage(full, root, "full-fixed-schedule", deadline)
+        evaluate_frozen(base, root, deadline)
         write_state(
             root,
             status="training_and_frozen_evaluations_finished_pending_review",
