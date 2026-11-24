@@ -1,5 +1,6 @@
 include README.md RECOVERY.md DEPENDENCIES-AND-PROVENANCE.md CONTRIBUTING.md SECURITY.md
 recursive-include tests *.py *.json *.md
+recursive-include tools *.py
 recursive-include docs *.md
 include docs/assets/coview-cover.webp
 recursive-include third_party *.txt LICENSE

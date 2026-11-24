@@ -136,13 +136,22 @@ class PartnerRewardTests(unittest.TestCase):
 
     def test_binding_max_vs_mean_and_zero_weight(self):
         # Opposite signs under the two metrics make use of the wrong control visible.
-        for metric, expected_j in (("signed_linear", -0.3), ("signed_linear_mean", 0.2)):
+        for metric, expected_j in (
+            ("signed_linear", -0.3),
+            ("signed_linear_max", -0.3),
+            ("signed_linear_mean", 0.2),
+            ("signed_linear_min", 0.5),
+        ):
             for beta in (0.0, 0.5):
                 for partner in ("UAV1", "UAV2"):
                     with self.subTest(metric=metric, beta=beta, partner=partner):
                         r = reward_for(partner, 0.6, (0.9, 0.2, 0.1), beta=beta, metric=metric)
                         expected_c = min(0.0, expected_j) if partner == "UAV1" else expected_j
                         self.assertAlmostEqual(r["Jswap"], expected_j)
+                        contrast = r["collaboration_contrast"]
+                        self.assertAlmostEqual(contrast["linear_difference"], expected_j)
+                        if metric == "signed_linear_mean":
+                            self.assertIsNone(contrast["binding_condition"])
                         self.assertAlmostEqual(channels_from_reward(r)[1], expected_c)
                         self.assertAlmostEqual(r["collaboration_reward"], beta * expected_c)
                         self.assertAlmostEqual(r["total"], 0.9875 + beta * expected_c)

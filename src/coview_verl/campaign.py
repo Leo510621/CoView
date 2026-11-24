@@ -125,12 +125,16 @@ def _checkpoint_receipts(root):
             if not isinstance(row, dict):
                 raise ValueError(f"{records}:{number}: expected a receipt object")
             step = row.get("global_step")
-            if row.get("event") != "official_checkpoint_complete" or type(step) is not int:
+            if (
+                row.get("event")
+                not in ("official_checkpoint_save_started", "official_checkpoint_complete")
+                or type(step) is not int
+            ):
                 continue
             raw_path = row.get("checkpoint")
             expected = root / "checkpoints" / f"global_step_{step}"
             if isinstance(raw_path, str) and Path(raw_path).resolve() == expected:
-                receipts[step] = expected
+                receipts[step] = row
     return receipts
 
 
@@ -140,7 +144,7 @@ def latest_complete_checkpoint(root, maximum_step, *, declared_parent_step0=None
     receipts = _checkpoint_receipts(root)
     for step in sorted((n for n in receipts if 0 <= n <= maximum_step), reverse=True):
         try:
-            return complete_checkpoint(receipts[step]), step
+            return complete_checkpoint(receipts[step]["checkpoint"], receipt=receipts[step]), step
         except ValueError:
             continue
     if declared_parent_step0 is not None:
@@ -253,20 +257,24 @@ def _same_training_protocol(config):
     return value
 
 
-def complete_checkpoint(checkpoint):
-    """Check declared single-rank restart payloads, without loading tensors."""
+def checkpoint_receipt(checkpoint):
+    """Look up the original saving run, including when restoring into a new evaluation root."""
+    path = Path(checkpoint).resolve()
+    match = re.fullmatch(r"global_step_(\d+)", path.name)
+    if match is None:
+        raise ValueError(f"invalid checkpoint directory: {path}")
+    return _checkpoint_receipts(path.parent.parent).get(int(match.group(1)))
+
+
+def complete_checkpoint(checkpoint, *, receipt=None):
+    from coview_verl.checkpoint_integrity import inspect_checkpoint
+
     checkpoint = Path(checkpoint).resolve()
-    names = (
-        "data.pt",
-        "actor/model_world_size_1_rank_0.pt",
-        "actor/optim_world_size_1_rank_0.pt",
-        "actor/extra_state_world_size_1_rank_0.pt",
+    inspect_checkpoint(
+        checkpoint,
+        checkpoint_receipt(checkpoint) if receipt is None else receipt,
+        verify_payloads=False,
     )
-    if any(
-        not (checkpoint / name).is_file() or (checkpoint / name).stat().st_size <= 0
-        for name in names
-    ):
-        raise ValueError("declared checkpoint lacks nonempty model/optimizer/extra/data payloads")
     return checkpoint
 
 
@@ -321,9 +329,10 @@ def validate_full_resume(config, original_stage, root, checkpoint, *, now=None):
         raise ValueError(
             "evaluation has already started; preserve incomplete evidence, never repeat final TEST"
         )
-    complete_checkpoint(checkpoint)
-    if _checkpoint_receipts(root).get(step) != checkpoint:
+    receipt = _checkpoint_receipts(root).get(step)
+    if receipt is None or receipt["event"] != "official_checkpoint_complete":
         raise ValueError("checkpoint lacks its recorded official completion receipt")
+    complete_checkpoint(checkpoint, receipt=receipt)
     return checkpoint, step
 
 
@@ -374,6 +383,7 @@ def run_stage(config, root, name, deadline):
 
 def evaluate_frozen(base, root, deadline):
     from omegaconf import OmegaConf
+    from coview_verl.evaluation import compare_reports
 
     target = base.trainer.total_training_steps
     final, step = latest_complete_checkpoint(root, target)
@@ -410,6 +420,13 @@ def evaluate_frozen(base, root, deadline):
             if split == "test":
                 cfg.data.val_files = [base.actor_rollout_ref.coview.test_manifest]
             run_stage(cfg, root, "evaluate-" + model + "-" + split, deadline)
+        outputs = root / "evaluations"
+        reports = [
+            json.loads((outputs / f"{model}-{split}" / "validation-metrics.json").read_text())
+            for model in ("base", "trained")
+        ]
+        comparison = compare_reports(*reports)
+        (outputs / f"paired-{split}.json").write_text(json.dumps(comparison, indent=2) + "\n")
 
 
 def continue_full(base, root, checkpoint, deadline):

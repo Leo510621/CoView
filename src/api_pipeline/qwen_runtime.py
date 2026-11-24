@@ -828,6 +828,8 @@ def update_grpo(
 ):
     from .live_training import group_advantages, log_inputs, tensor_inputs
 
+    if getattr(limits, "planner_credit", "replacement") == "no_remote":
+        raise ValueError("no_remote planner credit requires the stage-specific verl actor")
     if type(step) is not int or step < 1 or (optimizer is None and step != 1):
         raise ValueError("a later GRPO step requires the persistent optimizer")
     if limits.replay_tolerance > 1e-3:

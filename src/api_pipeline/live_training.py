@@ -18,7 +18,11 @@ import numpy as np
 from PIL import Image
 
 from .debug import current_scope, emit, require
-from collab_vlm.research_plan.protocol import partner_gated_contrast
+from collab_vlm.research_plan.protocol import (
+    CONTRAST_METRICS,
+    SIGNED_CONTRAST_METRICS,
+    measured_planner_channel,
+)
 
 
 # <think>...</think><answer>LABEL</answer>: the tags alone cost roughly a
@@ -76,6 +80,7 @@ class Limits:
     repeat_score_reads: bool = False
     contrast_metric: str = "linear"  # "tanh_logit" selects the named D-1 candidate
     replay_policy: str = "strict"
+    planner_credit: str = "replacement"
 
     def __post_init__(self):
         if self.profile != "qwen7b-grpo":
@@ -141,14 +146,13 @@ class Limits:
                 raise ValueError(name + " must be finite and nonnegative")
         if type(self.repeat_score_reads) is not bool:
             raise ValueError("repeat_score_reads must be a boolean")
-        if self.contrast_metric not in (
-            "linear",
-            "tanh_logit",
-            "linear_mean",
-            "signed_linear",
-            "signed_linear_mean",
+        if self.contrast_metric not in (*CONTRAST_METRICS, *SIGNED_CONTRAST_METRICS):
+            raise ValueError(f"unsupported contrast metric: {self.contrast_metric}")
+        if self.planner_credit not in ("replacement", "no_remote") or (
+            self.planner_credit == "no_remote"
+            and self.contrast_metric not in SIGNED_CONTRAST_METRICS
         ):
-            raise ValueError("contrast_metric must be linear, linear_mean, or tanh_logit")
+            raise ValueError("unsupported planner credit or contrast type")
         if self.replay_policy not in {"strict", "trajectory_importance"}:
             raise ValueError("unsupported generation/replay correction policy")
 
@@ -325,13 +329,7 @@ def gdpo_group_components(group, *, variance_floor=1e-4, task_weight=1.0, collab
         elif not (n and correct):
             collaboration, status = 0.0, "known_zero_gate"
         else:
-            j = reward.get("Jswap")
-            if type(j) not in (int, float) or not math.isfinite(j):
-                raise ValueError("active collaboration channel has unmeasured J")
-            if reward.get("contrast_metric") not in ("signed_linear", "signed_linear_mean"):
-                raise ValueError("GDPO collaboration requires a signed linear contrast")
-            collaboration = partner_gated_contrast(float(j), reward.get("partner_matches"))
-            status = "measured_signed_linear"
+            collaboration, status = measured_planner_channel(reward)
         recorded_bonus = reward.get("collaboration_reward")
         if type(recorded_bonus) not in (int, float) or not math.isfinite(recorded_bonus):
             raise ValueError("raw collaboration reward must be finite")
@@ -1012,6 +1010,8 @@ async def episode_rollout(
             diagnostic_scoring=diagnostic_scoring,
             accuracy_only=accuracy_only,
         )
+    if limits.planner_credit != "replacement":
+        raise ValueError("no_remote planner credit requires the tiled evidence rollout")
     from collab_vlm.research_plan.agent_loop import _checked_generation, _conversation
     from collab_vlm.research_plan.collaboration_labels import (
         episode_needs_collaboration,

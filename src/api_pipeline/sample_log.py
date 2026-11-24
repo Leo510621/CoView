@@ -80,7 +80,7 @@ FLAG_REASONS = {
     "unmeasured_jswap_rewarded": "collaboration reward is positive while J_swap was never measured; this should "
     "be impossible and indicates a reward-assembly defect",
     "rewarded_despite_format_violation": "total reward stayed positive although the contract carried format violations",
-    "budget_inflation": "a large retrieval budget was paid for without producing a positive J_swap",
+    "budget_inflation": "a large retrieval budget was paid and the measured planner contrast was nonpositive",
     "degenerate_local_evidence": "the policy's own local evidence region is near-trivial or near-whole-frame, "
     "which avoids committing to a real localization",
     "replay_error_above_tolerance": "sampled and recomputed log-probabilities disagree beyond tolerance, so the "
@@ -164,7 +164,9 @@ def assess_quality(extra, episode_options=None):
     multi = extra.get("protocol") == "multi_v2"
     correct = _observed_correct(extra, episode_options)
     jswap = reward.get("Jswap")
-    status = reward.get("counterfactual_status")
+    use_decision = reward.get("planner_credit") == "no_remote"
+    planner_signal = reward.get("D_no_remote") if use_decision else jswap
+    status = extra.get("replacement_status", reward.get("counterfactual_status"))
     collaboration = reward.get("collaboration_reward") or 0.0
     violations = reward.get("format_violations") or 0
     total = reward.get("reward")
@@ -204,7 +206,7 @@ def assess_quality(extra, episode_options=None):
         )
     )
     contested = bool(contradictions) or bool(uncertain)
-    if _finite(jswap) and jswap > 0 and contested:
+    if not use_decision and collaboration > 0 and contested:
         flags.append("positive_bonus_with_contested_control")
         evidence["contested_controls"] = uncertain
         evidence["unresolved_contradictions"] = contradictions
@@ -244,7 +246,7 @@ def assess_quality(extra, episode_options=None):
         flags.append("rewarded_despite_format_violation")
         evidence["format_violations"] = violations
     budget = reward.get("budget")
-    if correct and budget in ("3/8", "1/2") and not (_finite(jswap) and jswap > 0):
+    if correct and budget in ("3/8", "1/2") and _finite(planner_signal) and planner_signal <= 0:
         flags.append("budget_inflation")
         evidence["budget"] = budget
         evidence["remote_blocks"] = reward.get("remote_blocks")
@@ -340,12 +342,23 @@ def build_record(
         },
         "evidence_contrast": {
             "name": "four_condition_probability_contrast",
-            "status": reward.get("counterfactual_status"),
-            "executed": reward.get("counterfactual_status") == "computed",
+            "status": extra.get("replacement_status", reward.get("counterfactual_status")),
+            "executed": _finite(reward.get("Jswap")),
             "Jswap": reward.get("Jswap"),
             "passed": (None if not _finite(reward.get("Jswap")) else bool(reward.get("Jswap") > 0)),
             "skip_reason": extra.get("replacement_status"),
         },
+        **(
+            {
+                "no_remote_decision_contrast": {
+                    "executed": _finite(reward.get("D_no_remote")),
+                    "S_no_remote": reward.get("S_no_remote"),
+                    "D_no_remote": reward.get("D_no_remote"),
+                }
+            }
+            if reward.get("planner_credit") == "no_remote"
+            else {}
+        ),
         "necessity_gate": {
             "name": "human_needs_collaboration_label",
             "needs_collaboration": reward.get("needs_collaboration"),
@@ -425,6 +438,15 @@ def build_record(
             "remote_blocks": reward.get("remote_blocks"),
             "budget": reward.get("budget"),
             "probabilities_selected_answer": _sanitize(reward.get("probabilities")),
+            **(
+                {
+                    "planner_credit": "no_remote",
+                    "D_no_remote": reward.get("D_no_remote"),
+                    "S_no_remote": reward.get("S_no_remote"),
+                }
+                if reward.get("planner_credit") == "no_remote"
+                else {}
+            ),
             "counterfactual_status": reward.get("counterfactual_status"),
         },
         "generation": {

@@ -20,7 +20,7 @@ from collections.abc import Mapping, Sequence
 import math
 from numbers import Real
 
-from collab_vlm.research_plan.protocol import partner_gated_contrast
+from collab_vlm.research_plan.protocol import measured_planner_channel
 
 
 DEFAULT_COLLABORATION_RANGE_FLOOR = 0.0125
@@ -54,14 +54,8 @@ def channels_from_reward(reward: Mapping, *, training_eligible=True):
         return task, 0.0, "not_applicable_no_remote"
     if not (n and correct):
         return task, 0.0, "known_zero_gate"
-    if reward.get("contrast_metric") not in ("signed_linear", "signed_linear_mean"):
-        raise ValueError("active collaboration requires a signed linear contrast")
-    measured = _finite(reward.get("Jswap"), "active J")
-    return (
-        task,
-        partner_gated_contrast(measured, reward.get("partner_matches")),
-        "measured_signed_linear",
-    )
+    collaboration, status = measured_planner_channel(reward)
+    return task, collaboration, status
 
 
 def trajectory_advantages(
@@ -295,9 +289,14 @@ def _collaboration_range_filter(fields, floor):
     groups = {}
     for uid, c, status in zip(uids, values, statuses):
         c = _finite(c, "collaboration channel")
-        if status not in {"not_applicable_no_remote", "known_zero_gate", "measured_signed_linear"}:
+        if status not in {
+            "not_applicable_no_remote",
+            "known_zero_gate",
+            "measured_signed_linear",
+            "measured_no_remote",
+        }:
             raise ValueError("unmeasured collaboration cannot enter an update")
-        if status != "measured_signed_linear" and c != 0:
+        if status in {"not_applicable_no_remote", "known_zero_gate"} and c != 0:
             raise ValueError("NONE/gated collaboration must explicitly be zero")
         groups.setdefault(uid, []).append(c)
     filtered, records = set(), []

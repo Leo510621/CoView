@@ -86,6 +86,28 @@ class RetentionTests(unittest.TestCase):
     def assert_complete(self, folder):
         self.assertTrue(all((folder / name).is_file() for name in REQUIRED_FILES))
 
+    def test_damaged_manifest_cannot_release_older_payloads(self):
+        from coview_verl.checkpoint_integrity import seal_checkpoint
+
+        oldest = self.checkpoint(0)
+        self.checkpoint(1)
+        newest = self.checkpoint(2)
+        files, digest = seal_checkpoint(newest)
+        self.append(
+            "trainer-events.jsonl",
+            {
+                "event": "official_checkpoint_complete",
+                "global_step": 2,
+                "checkpoint": str(newest),
+                "files": files,
+                "sha256sums": digest,
+            },
+        )
+        (newest / "SHA256SUMS").write_text("truncated")
+        with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+            self.retain(newest)
+        self.assert_complete(oldest)
+
     def test_rolling_two_across_new_helper_calls_preserves_gate_evidence(self):
         zero = self.checkpoint(0)
         self.retain(zero)

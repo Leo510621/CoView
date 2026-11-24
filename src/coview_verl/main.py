@@ -7,11 +7,13 @@ import json
 import os
 from pathlib import Path
 import time
+from uuid import uuid4
 
 import ray
 import torch
 from verl.trainer.main_ppo import TaskRunner, run_ppo
 from verl.trainer.ppo.ray_trainer import RayPPOTrainer, Role
+from coview_verl.evaluation import answer_correct
 
 
 def record(config, event, **fields):
@@ -29,10 +31,6 @@ def record(config, event, **fields):
             )
             + "\n"
         )
-
-
-def answer_correct(extra):
-    return bool(extra.get("answer_valid")) and extra.get("selected_answer") == extra.get("target")
 
 
 def stratified_validation(manifest, rows, sentinel):
@@ -126,6 +124,8 @@ def fused_anchor_correction(coview, correction):
 class CoViewTrainer(RayPPOTrainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._uncheckpointed_attempts = []
+        self._last_validation_state = (None, None)
         from omegaconf import open_dict
 
         # Upstream retention is process-local and may delete before the new
@@ -157,7 +157,7 @@ class CoViewTrainer(RayPPOTrainer):
         """Step s must read exactly schedule visits (s-1)*B .. s*B-1, also after a resume."""
         extra = batch.non_tensor_batch.get("extra_info")
         if extra is None or any(row.get("split") != "train" for row in extra):
-            return
+            return False
         size = int(self.config.data.train_batch_size)
         visits = [int(row["visit_index"]) for row in extra]
         expected = list(range((self.global_steps - 1) * size, self.global_steps * size))
@@ -174,13 +174,49 @@ class CoViewTrainer(RayPPOTrainer):
             last_visit=visits[-1],
             episode_ids=[row["episode_id"] for row in extra],
         )
+        return True
 
     def _get_gen_batch(self, batch):
+        from coview_verl.storage import (
+            DEFAULT_KEEP_STEPS,
+            DEFAULT_MIN_FREE_GIB,
+            check_free_space,
+            retire_rollout_payloads,
+            training_attempt_name,
+        )
+
         deadline = float(self.config.actor_rollout_ref.coview.deadline_unix)
         if time.time() >= deadline:
             raise RuntimeError("CoView campaign reached its declared wall-time deadline")
-        self._check_train_cursor(batch)
+        policy = self.config.actor_rollout_ref.coview
+        root = Path(policy.output_root)
+        check_free_space(
+            root,
+            root,
+            self.global_steps,
+            "rollout",
+            policy.get("min_free_disk_gib", DEFAULT_MIN_FREE_GIB),
+        )
+        training = self._check_train_cursor(batch)
         result = super()._get_gen_batch(batch)
+        if training:
+            retired = retire_rollout_payloads(
+                root,
+                self.global_steps,
+                policy.get("rollout_keep_steps", DEFAULT_KEEP_STEPS),
+            )
+            if retired:
+                record(
+                    self.config,
+                    "rollout_payloads_retired",
+                    global_step=self.global_steps,
+                    attempts=retired,
+                )
+            nonce = time.time_ns()
+            result.meta_info["coview_attempt_ns"] = nonce
+            self._uncheckpointed_attempts.append(
+                root / "rollouts" / training_attempt_name(self.global_steps, nonce)
+            )
         # Synchronous upstream rollout normally has no use for uid; our
         # two-stage environment must retain the same-question grouping.
         if "uid" in batch.non_tensor_batch:
@@ -225,9 +261,20 @@ class CoViewTrainer(RayPPOTrainer):
             saved_cursor=saved_cursor,
             next_visit=self.global_steps * int(self.config.data.train_batch_size),
         )
+        if explicit_restore or self.global_steps > 0:
+            from coview_verl.validation_resume import catch_up_periodic_validation
+
+            checkpoint = (
+                resume_path
+                if explicit_restore
+                else (
+                    Path(self.config.trainer.default_local_dir) / f"global_step_{self.global_steps}"
+                )
+            )
+            catch_up_periodic_validation(self, checkpoint)
         return result
 
-    def _validate(self):
+    def _validate(self, *, validation_state_id=None):
         root = Path(self.config.actor_rollout_ref.coview.output_root)
         # Only this pass's attempts: a training run holds earlier passes and steps.
         before = set((root / "rollouts").glob("validation-*"))
@@ -255,18 +302,22 @@ class CoViewTrainer(RayPPOTrainer):
             or set(completed) != set(expected)
         ):
             raise RuntimeError("evaluation raw rows do not exactly cover the fixed manifest")
-        correct = sum(answer_correct(row["extra"]) for row in rows)
+        outcomes = {row["episode_id"]: answer_correct(row["extra"]) for row in rows}
+        correct = sum(outcomes.values())
         sentinel = collaborator_sentinel(manifest, rows)
         metrics.update({"val-sentinel/" + key: value for key, value in sentinel["metrics"].items()})
+        validation_state_id = validation_state_id or uuid4().hex
         text = (
             json.dumps(
                 {
                     "metrics": metrics,
+                    "validation_state_id": validation_state_id,
                     "manifest": list(self.config.data.val_files),
                     "expected_cases": len(self.val_dataset),
                     "global_step": self.global_steps,
                     "completed_unique_cases": len(completed),
                     "episode_ids": completed,
+                    "correct_by_episode": outcomes,
                     "correct": correct,
                     "accuracy": correct / len(completed),
                     "seconds": seconds,
@@ -279,10 +330,9 @@ class CoViewTrainer(RayPPOTrainer):
             + "\n"
         )
         (root / "validation-metrics.json").write_text(text)
-        (root / "validation").mkdir(exist_ok=True)
-        (root / "validation" / f"step-{self.global_steps:06d}.json").write_text(text)
         # This pass's split next to validation-metrics.json, and one line per pass for the curve.
         strata = {
+            "validation_state_id": validation_state_id,
             "global_step": self.global_steps,
             "seconds": seconds,
             "cases": len(completed),
@@ -296,37 +346,63 @@ class CoViewTrainer(RayPPOTrainer):
         record(
             self.config,
             "validation_complete",
+            validation_state_id=validation_state_id,
             global_step=self.global_steps,
             seconds=seconds,
             accuracy=correct / len(completed),
             cases=len(completed),
             sentinel=sentinel["metrics"],
         )
+        # Only the per-step file commits this pass. A restart may see partial summaries.
+        destination = root / "validation" / f"step-{self.global_steps:06d}.json"
+        destination.parent.mkdir(exist_ok=True)
+        stage = destination.with_suffix(f".{os.getpid()}.tmp")
+        stage.write_text(text, encoding="utf-8")
+        os.replace(stage, destination)
+        self._last_validation_state = (self.global_steps, validation_state_id)
         return metrics
 
     def _save_checkpoint(self):
+        from coview_verl.checkpoint_integrity import seal_checkpoint
+        from coview_verl.checkpoint_retention import retain_complete_checkpoints
+        from coview_verl.storage import DEFAULT_MIN_FREE_GIB, check_free_space, mark_checkpointed
+
+        policy = self.config.actor_rollout_ref.coview
+        check_free_space(
+            policy.output_root,
+            self.config.trainer.default_local_dir,
+            self.global_steps,
+            "checkpoint",
+            policy.get("min_free_disk_gib", DEFAULT_MIN_FREE_GIB),
+        )
+
+        folder = (
+            Path(self.config.trainer.default_local_dir).resolve()
+            / f"global_step_{self.global_steps}"
+        )
+        record(
+            self.config,
+            "official_checkpoint_save_started",
+            global_step=self.global_steps,
+            checkpoint=str(folder),
+        )
         result = super()._save_checkpoint()
-        folder = Path(self.config.trainer.default_local_dir) / f"global_step_{self.global_steps}"
-        files = [str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file()]
-        if "data.pt" not in files:
-            raise RuntimeError("official checkpoint missing data cursor")
+        files, digest = seal_checkpoint(folder)
+        validated_step, state_id = self._last_validation_state
         record(
             self.config,
             "official_checkpoint_complete",
             global_step=self.global_steps,
             checkpoint=str(folder),
             files=files,
+            sha256sums=digest,
+            validation_state_id=state_id if validated_step == self.global_steps else None,
             cursor=self._cursor(),
         )
-        import pathlib
-        from coview_verl.checkpoint_retention import retain_complete_checkpoints
-
         # A short experiment keeps every checkpoint: the retirement policy exists
         # to bound disk use over a full epoch and otherwise requires the
         # migration-gate review that only the campaign performs.
-        if (
-            pathlib.Path(self.config.actor_rollout_ref.coview.output_root) / "keep-all-checkpoints"
-        ).exists():
+        if (Path(policy.output_root) / "keep-all-checkpoints").exists():
             record(
                 self.config,
                 "checkpoint_retention_skipped",
@@ -339,6 +415,8 @@ class CoViewTrainer(RayPPOTrainer):
                 folder,
             )
             record(self.config, "checkpoint_retention_complete", **retention)
+        mark_checkpointed(self._uncheckpointed_attempts)
+        self._uncheckpointed_attempts.clear()
         return result
 
 
@@ -386,7 +464,12 @@ def main():
     except BaseException as error:
         from coview_verl.failure import record_stage_failure
 
-        record_stage_failure(config.actor_rollout_ref.coview.output_root, os.getpid(), error)
+        try:
+            record_stage_failure(config.actor_rollout_ref.coview.output_root, os.getpid(), error)
+        except OSError as receipt_error:
+            import sys
+
+            print(f"Could not persist stage failure: {receipt_error}", file=sys.stderr, flush=True)
         raise
     finally:
         ray.shutdown()

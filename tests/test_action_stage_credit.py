@@ -78,6 +78,25 @@ class ActionStageCreditTests(unittest.TestCase):
             data.batch["advantages"][~data.batch["response_mask"].bool()].count_nonzero(), 0
         )
 
+    def test_no_remote_delta_changes_only_planner_tokens(self):
+        data = self.packet()
+        data.non_tensor_batch["coview_collaboration_status"][:2] = ["measured_no_remote"] * 2
+        make_advantage_bridge(self.official)(
+            data,
+            "grpo",
+            num_repeat=4,
+            norm_adv_by_std_in_grpo=False,
+        )
+        receipt = stage_advantage_receipt(
+            data.batch["advantages"],
+            data.batch["response_mask"],
+            data.non_tensor_batch["multi_modal_inputs"],
+        )
+        # The first row has task credit 1 and measured D=-0.3 at weight 0.5.
+        self.assertAlmostEqual(receipt["planner_advantages"][0], 0.3875)
+        self.assertEqual(receipt["answer_advantages"][0], 0.5)
+        self.assertEqual(receipt["context_padding_advantage"], 0.0)
+
     def test_expR_step_171_wrong_partner_cannot_gain_from_negative_group_mean(self):
         from coview_verl.audit import batch_advantages
 

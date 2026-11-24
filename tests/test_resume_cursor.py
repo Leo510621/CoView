@@ -50,6 +50,19 @@ class TrainCursorTests(unittest.TestCase):
         self.trainer(3)._check_train_cursor(self.batch([0, 1], split="val"))
         self.assertFalse((self.root / "trainer-events.jsonl").exists())
 
+    def test_training_and_validation_check_disk_before_generation(self):
+        from unittest.mock import patch
+
+        trainer = self.trainer(3)
+        trainer.config.actor_rollout_ref.coview.deadline_unix = 4_000_000_000
+        with patch("coview_verl.storage.shutil.disk_usage", return_value=SimpleNamespace(free=0)):
+            for split in ("train", "val"):
+                with self.subTest(split=split), self.assertRaisesRegex(OSError, "free space"):
+                    trainer._get_gen_batch(self.batch([4, 5], split=split))
+        event = json.loads((self.root / "disk-space-stop.json").read_text())
+        self.assertEqual((event["operation"], event["global_step"]), ("rollout", 3))
+        self.assertFalse((self.root / "trainer-events.jsonl").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

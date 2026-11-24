@@ -33,6 +33,7 @@ from collab_vlm.research_plan.protocol import (
     invalid_contract_reward,
     option_probabilities,
     calculate_reward,
+    collaboration_contrast,
 )
 
 
@@ -64,13 +65,6 @@ def _retrieval_call_counts(records, retrieval):
         "retrieval_call_records": len(owned),
     }
 
-
-# REFACTOR(R-1): the four reward states below used to be one 74-line nested block
-# inside `_episode_rollout`. They are pure functions of explicit inputs: no timing,
-# no logging, no backend access, no closure reads. The dispatch order and every
-# dictionary key/value are the original expressions, unchanged.
-# `tools/verify_reward_refactor.py` replays the original inline code beside these
-# helpers over a state matrix and requires exact equality.
 
 # Public three-control names used by the frozen reward function.
 _CONDITION_NAMES = {
@@ -161,7 +155,7 @@ def _measured_collaboration_reward(
     official_partner,
 ):
     """Use the measured contrast and the private partner label only at reward time."""
-    measured = {_CONDITION_NAMES[key]: value for key, value in probabilities.items()}
+    measured = {public: probabilities[name] for name, public in _CONDITION_NAMES.items()}
     return calculate_reward(
         selected,
         target,
@@ -172,6 +166,8 @@ def _measured_collaboration_reward(
         needs_collaboration=needs_collaboration,
         actual_remote_blocks=retrieval["remote_cells"],
         contrast_metric=limits.contrast_metric,
+        planner_credit=getattr(limits, "planner_credit", "replacement"),
+        no_remote_probability=probabilities.get("no_remote", {}).get(selected),
         official_partner=official_partner,
         requested_partner=parsed.get("collaborator"),
     )
@@ -261,13 +257,7 @@ def _build_reward(
     status,
     official_partner=None,
 ):
-    """Select exactly one of the four reward states, then finalize it.
-
-    The three states are mutually exclusive: an unreliable label never reaches
-    the measured branch, and a measured trajectory never reaches the failed
-    -control branch. Dispatch order is kept identical to the original block so
-    that any future branch addition stays a visible, ordered decision.
-    """
+    """Compute the reward for this policy action and the available score readings."""
     reliable = selected is not None
     correct = reliable and selected == target
     reward = None
@@ -657,6 +647,9 @@ async def _episode_rollout(
         # but finish every condition before switching the resident GPU engine.
         # Scores do not feed any generation in this frozen-policy rollout.
         scoring_inputs = []
+        if limits.planner_credit == "no_remote" and n:
+            # Use the same local composite. Its answer is a scoring prefix only.
+            conditions = {**conditions, "no_remote": (original[0], None)}
         for name, pair in conditions.items():
             with (
                 timing.stage("answer_prepare_and_render_" + name)
@@ -669,17 +662,23 @@ async def _episode_rollout(
                     else await backend.render(conversation(pair))
                 )
             pixels = evidence_pixels(pair)
-            if (
+            if len(prompt.images) != len(pixels) or not all(
+                np.array_equal(np.asarray(image), expected)
+                for image, expected in zip(prompt.images, pixels)
+            ):
+                raise ValueError("counterfactual rendered different evidence pixels")
+            if name == "no_remote":
+                answer_input_images[name] = answer_input_images["original"][:1]
+            elif (
                 prompt.token_ids != answer_prompt.token_ids
                 or prompt.prompt_text != answer_prompt.prompt_text
                 or len(prompt.images) != expected_count
                 or dict(prompt.mm_processor_kwargs) != dict(answer_prompt.mm_processor_kwargs)
                 or [np.asarray(x).shape for x in prompt.images]
                 != [np.asarray(x).shape for x in answer_prompt.images]
-                or not all(np.array_equal(np.asarray(a), b) for a, b in zip(prompt.images, pixels))
             ):
-                raise ValueError("counterfactual changed text/image geometry or evidence pixels")
-            if name != "original":
+                raise ValueError("replacement changed text or image geometry")
+            elif name != "original":
                 answer_input_images[name] = save_answer_images(name, pair)
             generated = answer
             if name != "original":
@@ -732,7 +731,8 @@ async def _episode_rollout(
                         "fixed_selected_answer": selected,
                     }
                 except TaggedAnswerScoringError as error:
-                    valid_controls = False
+                    if name != "no_remote":
+                        valid_controls = False
                     score_audits[name] = {
                         "status": "unmeasured",
                         "error_type": type(error).__name__,
@@ -755,22 +755,47 @@ async def _episode_rollout(
     # there is no correctness credit and no fixed y, so J stays unmeasured;
     # communication and format are still charged. This is an invalid final
     # answer, not a claim that the model was semantically wrong.
-    reward = _build_reward(
-        accuracy_only=accuracy_only,
-        selected=selected,
-        target=episode.answer,
-        probabilities=probabilities,
-        parsed=parsed,
-        valid_controls=valid_controls,
-        violation_count=violation_count,
-        weights=weights,
-        needs_collaboration=n,
-        retrieval=retrieval,
-        limits=limits,
-        answer_reading=answer_reading,
-        status=status,
-        official_partner=unique_official_partner(episode),
+    missing_decision = "no_remote" in conditions and "no_remote" not in probabilities
+    reward = (
+        None
+        if missing_decision
+        else _build_reward(
+            accuracy_only=accuracy_only,
+            selected=selected,
+            target=episode.answer,
+            probabilities=probabilities,
+            parsed=parsed,
+            valid_controls=valid_controls,
+            violation_count=violation_count,
+            weights=weights,
+            needs_collaboration=n,
+            retrieval=retrieval,
+            limits=limits,
+            answer_reading=answer_reading,
+            status=status,
+            official_partner=unique_official_partner(episode),
+        )
     )
+    unavailable = {
+        "reward": None,
+        "Jswap": None,
+        "collaboration_reward": None,
+        "counterfactual_status": status,
+        "remote_blocks": retrieval["remote_cells"],
+    }
+    if missing_decision:
+        unavailable.update(
+            planner_credit="no_remote",
+            D_no_remote=None,
+            S_no_remote=None,
+            counterfactual_status="unmeasured_no_remote_score",
+        )
+        if valid_controls:
+            unavailable["Jswap"] = collaboration_contrast(
+                probabilities["original"][selected],
+                {name: probabilities[name][selected] for name in ("local", "cross", "same")},
+                metric=limits.contrast_metric,
+            )["value"]
     extra = {
         "protocol": multi_local.PROTOCOL_VERSION,
         "rollout_id": identity,
@@ -782,7 +807,7 @@ async def _episode_rollout(
         "condition_answers": condition_answers,
         "option_score_audits": score_audits,
         "pixel_controls_valid": pixel_controls_valid,
-        "scores_complete": len(probabilities) == 4,
+        "scores_complete": len(probabilities) >= 4 and set(probabilities) == set(conditions),
         "answer": selected,
         "selected_answer": selected,
         "raw_answer": raw_answer,
@@ -790,14 +815,7 @@ async def _episode_rollout(
         "answer_parsing": answer_reading,
         "answer_valid": selected in episode.options,
         "target": episode.answer,
-        "reward": reward
-        or {
-            "reward": None,
-            "Jswap": None,
-            "collaboration_reward": None,
-            "counterfactual_status": status,
-            "remote_blocks": retrieval["remote_cells"],
-        },
+        "reward": reward or unavailable,
         "training_eligible": not accuracy_only and reward is not None,
         "execution_mode": "accuracy_only_evaluation" if accuracy_only else "training_rollout",
         "replacement_status": status,

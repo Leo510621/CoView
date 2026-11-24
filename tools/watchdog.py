@@ -1,33 +1,29 @@
 #!/usr/bin/env python3
-"""Keep one CoView training run alive without losing optimizer steps.
-
-verl is configured with resume_mode=auto and save_freq=1, so a restart always
-continues from the last complete checkpoint. This supervisor therefore only has
-to notice that the trainer is gone and start it again; it never resumes by
-itself and never edits run state.
+"""Supervise one standalone Linux training stage using its checkpoint completion records.
 
 Usage: watchdog.py <run-root> <gpu-index> <max-steps>
+
+A disk-space-stop.json receipt stops the supervisor. After freeing space,
+archive that receipt under another name and explicitly restart the watchdog.
 """
+
+import argparse
+import fcntl
 import json
 import os
-import pathlib
-import re
+from pathlib import Path
 import subprocess
 import sys
 import time
 
 POLL_SECONDS = 60
 MAX_RESTARTS = 40
-NO_PROGRESS_LIMIT = 40          # 40 quiet polls = 40 min, about 3x one optimizer step
-KEY_FILE = "/home/news1/.config/coview/key"
-
-
-def now():
-    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+NO_PROGRESS_LIMIT = 40  # 40 quiet polls = 40 min, about 3x one optimizer step
+SOURCE = Path(__file__).resolve().parents[1]
 
 
 def record(run, **fields):
-    fields["at"] = now()
+    fields["at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     with (run / "watchdog.jsonl").open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(fields, ensure_ascii=False) + "\n")
         stream.flush()
@@ -53,7 +49,7 @@ def progress(run):
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if event.get("event") == "actual_optimizer_update":
+        if isinstance(event, dict) and event.get("event") == "actual_optimizer_update":
             updates += 1
             step = event.get("optimizer_steps")
             if isinstance(step, int) and step > best:
@@ -61,17 +57,68 @@ def progress(run):
     return updates, best
 
 
-def alive(run):
-    out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
-    marker = str(run / "verl-config.yaml")
-    return any("coview_verl.main" in line and marker in line for line in out.splitlines())
+def alive(run, proc_root=Path("/proc")):
+    """Read real argv boundaries, including paths with spaces and relative configs."""
+    if not proc_root.is_dir():
+        raise RuntimeError("the CoView training watchdog requires Linux procfs")
+    for pid in proc_root.iterdir():
+        if not pid.name.isdecimal():
+            continue
+        try:
+            raw = (pid / "cmdline").read_bytes()
+            if b"coview" not in raw:
+                continue
+            args = [os.fsdecode(arg) for arg in raw.rstrip(b"\0").split(b"\0")]
+            modules = {"coview_verl.main", "coview_verl.campaign"}
+            is_module = any(a == "-m" and b in modules for a, b in zip(args, args[1:]))
+            if not is_module and not any(Path(arg).name == "coview-verl-train" for arg in args[:2]):
+                continue
+            for index, arg in enumerate(args):
+                if arg.startswith("--config="):
+                    path = Path(arg.split("=", 1)[1])
+                elif arg == "--config" and index + 1 < len(args):
+                    path = Path(args[index + 1])
+                else:
+                    continue
+                if not path.is_absolute():
+                    path = (pid / "cwd").resolve(strict=True) / path
+                if path.resolve().parent == run:
+                    return True
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    return False
 
 
-def launch(run, gpu):
-    source = pathlib.Path(__file__).resolve().parents[1]
-    log = run / f"watchdog-resume-{int(time.time())}.log"
-    method = json.loads((run / "method-config.json").read_text(encoding="utf-8"))
-    local_selector = method.get("selector_backend") == "local_vllm"
+def stage_config(run, max_steps):
+    from omegaconf import OmegaConf
+    from coview_verl.campaign import latest_complete_checkpoint
+    from coview_verl.resume import resume_stage
+    from coview_verl.storage import DEFAULT_MIN_FREE_GIB, check_free_space
+
+    path = run / "verl-config.yaml"
+    base = OmegaConf.load(path)
+    policy = base.actor_rollout_ref.coview
+    if Path(policy.output_root).resolve() != run or base.trainer.total_training_steps != max_steps:
+        raise ValueError("watchdog run and max-steps must match the stage configuration")
+    method = json.loads(Path(policy.config_path).read_text(encoding="utf-8"))
+    if method.get("selector_backend") != "local_vllm":
+        raise ValueError("the training watchdog supports selector_backend=local_vllm")
+    has_history = any((run / name).exists() for name in ("trainer-events.jsonl", "framework.jsonl"))
+    step = None
+    if has_history or any((run / "checkpoints").glob("*")) or any((run / "rollouts").glob("*")):
+        _, step = latest_complete_checkpoint(run, max_steps)
+        if step == max_steps:
+            return None
+    check_free_space(
+        run, run, step, "watchdog restart", policy.get("min_free_disk_gib", DEFAULT_MIN_FREE_GIB)
+    )
+    if step is None:
+        return path
+    return Path(resume_stage(run)["config"])
+
+
+def launch(run, gpu, config):
+    log = run / f"watchdog-resume-{time.time_ns()}.log"
     env = {
         "CUDA_VISIBLE_DEVICES": str(gpu),
         "VLLM_ATTENTION_BACKEND": "FLASH_ATTN",
@@ -85,100 +132,87 @@ def launch(run, gpu):
         "WANDB_DIR": str(run / "metrics"),
         "WANDB_SILENT": "true",
         "RAY_TMPDIR": f"/tmp/ray-{run.name}",
-        "PYTHONPATH": str(source / "src"),
+        "PYTHONPATH": str(SOURCE / "src"),
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", "/home/news1"),
     }
-    if local_selector:
-        env["COVIEW_SELECTOR"] = "local_vllm"
-    else:
-        env["DASHSCOPE_API_KEY"] = pathlib.Path(KEY_FILE).read_text(encoding="utf-8").strip()
-    handle = log.open("ab")
-
-
-    _point_config_at_latest(run)
-    process = subprocess.Popen(
-        [sys.executable, "-m", "coview_verl.main", "--config", str(run / "verl-config.yaml")],
-        cwd=str(source), env=env, stdout=handle, stderr=subprocess.STDOUT,
-        stdin=subprocess.DEVNULL, start_new_session=True)
+    with log.open("xb") as handle:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "coview_verl.main", "--config", str(config)],
+            cwd=str(SOURCE),
+            env=env,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     return process.pid, log
 
 
-def failure_reason(log):
-    """Last non-noise exception line from a resumed attempt, for the receipt."""
-    if log is None or not log.is_file():
-        return None
-    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    for line in reversed(lines):
-        stripped = line.strip()
-        if ("Error:" in stripped or "Exception:" in stripped) and "RLock" not in stripped:
-            return stripped[:300]
-    return None
-
-
-def _latest_checkpoint(run):
-    ck = run / "checkpoints"
-    if not ck.is_dir():
-        return None
-    steps = [d for d in ck.iterdir() if d.is_dir() and d.name.startswith("global_step_")]
-    if not steps:
-        return None
-    return max(steps, key=lambda d: int(d.name.rsplit("_", 1)[1]))
-
-
-def _point_config_at_latest(run):
-    """Rewriting resume_from_path before launch keeps every restart at the newest checkpoint."""
-    ck = _latest_checkpoint(run)
-    if ck is None:
-        return
-    cfg = run / "verl-config.yaml"
-    text = cfg.read_text()
-    new = re.sub(r"resume_from_path: .*", "resume_from_path: " + str(ck), text)
-    # resume_mode must accept the path we just wrote, or the restart replays from step 0.
-    new = re.sub(r"resume_mode: \w+", "resume_mode: resume_path", new)
-    if new != text:
-        cfg.write_text(new)
-
-
-def main():
-    run = pathlib.Path(sys.argv[1]).resolve()
-    gpu = sys.argv[2]
-    max_steps = int(sys.argv[3])
-    run.mkdir(parents=True, exist_ok=True)
+def supervise(run, gpu, max_steps):
     record(run, event="watchdog_started", gpu=gpu, max_steps=max_steps, pid=os.getpid())
-
     restarts = 0
     quiet = 0
-    last_updates, last_step = progress(run)
-    last_log = None
+    last_updates, _ = progress(run)
     while True:
         updates, step = progress(run)
-        if step >= max_steps:
-            record(run, event="finished", optimizer_steps=step)
-            return 0
+        if (run / "disk-space-stop.json").exists():
+            record(run, event="stop", reason="disk-space-stop.json", optimizer_steps=step)
+            return 1
         if alive(run):
             if updates > last_updates:
                 quiet = 0
-                last_updates, last_step = updates, step
+                last_updates = updates
             else:
                 quiet += 1
                 if quiet == NO_PROGRESS_LIMIT:
-                    record(run, event="no_progress", optimizer_steps=step,
-                           polls=quiet, note="trainer alive but no new step")
+                    record(
+                        run,
+                        event="no_progress",
+                        optimizer_steps=step,
+                        polls=quiet,
+                        note="trainer alive but no new step",
+                    )
             time.sleep(POLL_SECONDS)
             continue
+        config = stage_config(run, max_steps)
+        if config is None:
+            record(run, event="finished", checkpoint_step=max_steps, optimizer_steps=step)
+            return 0
         if restarts >= MAX_RESTARTS:
             record(run, event="stop", reason="restart budget exhausted", optimizer_steps=step)
             return 1
-        reason = failure_reason(last_log)
         restarts += 1
-        pid, last_log = launch(run, gpu)
-        record(run, event="restart", attempt=restarts, pid=pid, optimizer_steps=step,
-               resume_from="auto", error=reason, log=str(last_log))
+        pid, log = launch(run, gpu, config)
+        record(
+            run,
+            event="restart",
+            attempt=restarts,
+            pid=pid,
+            optimizer_steps=step,
+            config=str(config),
+            log=str(log),
+        )
         quiet = 0
-        last_updates, last_step = updates, step
+        last_updates = updates
         time.sleep(90)
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_root", type=Path)
+    parser.add_argument("gpu_index", type=int)
+    parser.add_argument("max_steps", type=int)
+    args = parser.parse_args(argv)
+    run = args.run_root.resolve(strict=True)
+    with (run / ".watchdog.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("a watchdog already supervises this run") from error
+        return supervise(run, args.gpu_index, args.max_steps)
+
+
 if __name__ == "__main__":
+    sys.path.insert(0, str(SOURCE / "src"))
     raise SystemExit(main())

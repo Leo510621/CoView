@@ -80,6 +80,19 @@ class ConfigurationTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             build_rollout_limits(altered)
 
+    def test_named_replacement_baselines_and_planner_credit_reach_rollout_limits(self):
+        for metric in ("signed_linear_max", "signed_linear_mean", "signed_linear_min"):
+            with self.subTest(metric=metric):
+                self.method["reward"].update(contrast_metric=metric, planner_credit="no_remote")
+                self.options()
+                limits = build_rollout_limits(self.method)
+                self.assertEqual(
+                    (limits.contrast_metric, limits.planner_credit), (metric, "no_remote")
+                )
+        self.method["reward"]["planner_credit"] = "typo"
+        with self.assertRaises(ValueError):
+            self.options()
+
     def test_non_local_selector_backend_is_rejected(self):
         from api_pipeline.selector import EvidenceClient, SelectorError, build_payload
 
@@ -253,6 +266,9 @@ class ConfigurationTest(unittest.TestCase):
 
     def test_heldout_test_is_not_a_training_or_validation_input(self):
         cfg = self.options()
+        self.assertEqual(cfg["data.val_batch_size"], 1)
+        self.assertEqual(cfg["actor_rollout_ref.coview"]["min_free_disk_gib"], 20)
+        self.assertEqual(cfg["actor_rollout_ref.coview"]["rollout_keep_steps"], 5)
         self.assertEqual(cfg["data.train_files"], [str(self.bundle / "train.jsonl")])
         self.assertEqual(cfg["data.val_files"], [str(self.bundle / "val.jsonl")])
         self.assertEqual(cfg["data.custom_cls.path"], "pkg://coview_verl.data")
