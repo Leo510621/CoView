@@ -6,7 +6,7 @@ the model tokenizer, training framework, FlashAttention or the full data bundle.
 The [CPU fixture](fixtures/method.json) uses synthetic paths and question IDs, a
 loopback selector named `qwen32b`, and zero selector charges. Its schedule lists
 1,200 questions followed by a second visit to the first 748. Tests write to temporary
-directories. For training, use the [method configuration](../configs/phase2_v011_full1200_collab2.json)
+directories. For training, use the [method configuration](../configs/phase2-full1200-collab.json)
 with the corresponding dataset.
 
 Integration tests preserve the original method assertions. Enable only the
@@ -17,7 +17,7 @@ COVIEW_VERL_SOURCE=/path/to/complete/pinned/verl \
   python -m pytest --run-integration tests/test_verl_config.py
 
 COVIEW_MODEL_PATH=/path/to/Qwen2.5-VL-7B-Instruct \
-  python -m pytest --run-integration tests/test_coview_v013_profile.py -k GrammarV7
+  python -m pytest --run-integration tests/test_coview_profile.py -k GrammarV7
 ```
 
 `COVIEW_VERL_SOURCE` must point to the complete upstream checkout matching the

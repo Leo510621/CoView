@@ -15,7 +15,7 @@ The dataset adapter constructs the planner inputs, and the rollout engine implem
 
 The default planner credit uses three replacement conditions. `signed_linear_max` subtracts the largest replacement probability from the original probability of the selected answer. The method profile names this rule `signed_linear`. The `signed_linear_mean` and `signed_linear_min` settings use the mean and smallest replacement probabilities, respectively. An optional `no_remote` setting compares the original evidence with the same local crop alone.
 
-In the supplied profile, collaboration credit applies when the question is labelled as requiring collaboration and the answer is correct. Where a partner label is available, a positive bonus also requires the requested partner to match. The communication term scales with the fraction of the remote image transmitted. [Reward definitions](../src/collab_vlm/research_plan/protocol.py) · [Method configuration](../configs/phase2_v011_full1200_collab2.json)
+In the supplied profile, collaboration credit applies when the question is labelled as requiring collaboration and the answer is correct. Where a partner label is available, a positive bonus also requires the requested partner to match. The communication term scales with the fraction of the remote image transmitted. [Reward definitions](../src/collab_vlm/research_plan/protocol.py) · [Method configuration](../configs/phase2-full1200-collab.json)
 
 ## Training and evaluation
 

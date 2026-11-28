@@ -27,7 +27,7 @@ In the environment containing CoView, install Hydra. Choose local paths for the 
 
 ```sh
 python -m pip install 'hydra-core==1.3.2'
-cp configs/phase2_v011_full1200_collab2.json ../coview-method.json
+cp configs/phase2-full1200-collab.json ../coview-method.json
 # Edit ../coview-method.json for the model and selector on your system.
 export COVIEW_DATA_BUNDLE=/absolute/path/to/episode-bundle
 export COVIEW_RUN="$PWD/../coview-one-step"

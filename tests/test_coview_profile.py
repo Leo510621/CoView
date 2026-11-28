@@ -1,4 +1,4 @@
-"""v013 profile: grammar v7 equals v6, mask cache, vision flash scope restores hooks."""
+"""Profile: grammar v7 equals v6, mask cache, vision flash scope restores hooks."""
 
 import unittest
 import os

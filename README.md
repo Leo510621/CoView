@@ -4,7 +4,7 @@
 
 CoView trains a model to answer visual questions using local evidence and to request a crop from another UAV when needed.
 
-[Method](docs/architecture.md) · [GPU training and evaluation](docs/runtime.md) · [Configuration](configs/phase2_v011_full1200_collab2.json)
+[Method](docs/architecture.md) · [GPU training and evaluation](docs/runtime.md) · [Configuration](configs/phase2-full1200-collab.json)
 
 ## Run the CPU tests
 
